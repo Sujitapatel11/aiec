@@ -11,7 +11,6 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from api.models import (
-from test_tenancy_helpers import attach_test_membership
     Application,
     ApplicationWorkflowProgress,
     Country,
@@ -19,6 +18,7 @@ from test_tenancy_helpers import attach_test_membership
     CountryWorkflowStep,
     StudentProfile,
 )
+from test_tenancy_helpers import attach_test_membership
 
 
 class ApplicationWorkflowTests(TestCase):
