@@ -1371,15 +1371,11 @@ def manage_student_detail(request, pk):
     Immutable fields (student_id, user, enrollment_date, enrolled_by) are
     intentionally excluded from the update serializer.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
-
+    consultancy = membership.consultancy
     students = StudentProfile.objects.filter(consultancy=consultancy)
     if membership.role == 'staff':
         students = students.filter(Q(enrolled_by=request.user) | Q(lead__assigned_to=request.user))
@@ -1549,16 +1545,14 @@ def convert_lead_to_student(request, lead_id):
 @permission_classes([IsAuthenticated])
 def add_process_step(request, student_id):
     """Add custom process step to a student. Admin + Staff."""
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
+    consultancy = membership.consultancy
     try:
-        student = StudentProfile.objects.get(pk=student_id, consultancy=consultancy)
+        student = StudentProfile.objects.select_related('lead').get(pk=student_id, consultancy=consultancy)
+        if membership.role == 'staff' and not _staff_can_access_student(membership, student):
+            return Response({'error': 'You may only modify process steps for assigned students.'}, status=403)
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1592,18 +1586,16 @@ def manage_process_step_detail(request, step_id):
     Update step (Admin + Staff) or Delete step (Admin ONLY).
     Triggers WhatsApp completion notification when status changes to 'completed'.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
+    consultancy = membership.consultancy
     try:
-        step = ProcessStep.objects.select_related('student').get(
+        step = ProcessStep.objects.select_related('student', 'student__lead').get(
             pk=step_id, student__consultancy=consultancy
         )
+        if membership.role == 'staff' and not _staff_can_access_student(membership, step.student):
+            return Response({'error': 'You may only modify process steps for assigned students.'}, status=403)
     except ProcessStep.DoesNotExist:
         return Response({'error': 'Process step not found.'}, status=404)
 
@@ -1669,18 +1661,16 @@ def manage_process_step_detail(request, step_id):
 @permission_classes([IsAuthenticated])
 def add_step_payment(request, step_id):
     """Record a partial or full payment against a process step. Admin + Staff."""
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
+    consultancy = membership.consultancy
     try:
-        step = ProcessStep.objects.select_related('student').get(
+        step = ProcessStep.objects.select_related('student', 'student__lead').get(
             pk=step_id, student__consultancy=consultancy
         )
+        if membership.role == 'staff' and not _staff_can_access_student(membership, step.student):
+            return Response({'error': 'You may only record payments for assigned students.'}, status=403)
     except ProcessStep.DoesNotExist:
         return Response({'error': 'Process step not found.'}, status=404)
 
@@ -1708,7 +1698,9 @@ def student_portal_me(request):
     Returns student profile, ordered checklist steps, and total payment summary.
     """
     try:
-        profile = StudentProfile.objects.prefetch_related(
+        profile = StudentProfile.objects.filter(
+            user=request.user, consultancy__is_active=True
+        ).prefetch_related(
             'applications__course',
             'applications__country__workflows__steps',
             'applications__workflow_progress__workflow_step__workflow',
