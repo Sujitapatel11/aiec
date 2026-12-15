@@ -73,7 +73,7 @@ class ConsultancyOwnershipTests(TestCase):
 
         self.assertIsNone(get_active_membership_for_user(AnonymousUser()))
 
-    def test_membership_resolver_requires_explicit_selection_for_multiple_tenants(self):
+    def test_direct_membership_resolver_requires_explicit_selection_for_multiple_tenants(self):
         ConsultancyMembership.objects.create(
             consultancy=self.b, user=self.staff_a, role='staff'
         )
