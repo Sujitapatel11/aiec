@@ -78,6 +78,38 @@ CRM_LEAD_SOURCES = {'ai_assessment', 'whatsapp_inquiry', 'chatbot', 'crm_manual'
 def normalize_lead_phone(phone):
     return re.sub(r'\D', '', str(phone or ''))
 
+
+def _active_tenant_membership(request):
+    return get_active_membership_for_user(
+        request.user, request.headers.get('X-Consultancy-ID')
+    )
+
+
+def _scope_related_records(queryset, request):
+    """
+    Restrict CRM child records to the active tenant. Staff see only records
+    linked to leads assigned to them, students they enrolled, or work items
+    explicitly assigned to them. Missing tenant context fails closed.
+    """
+    membership = _active_tenant_membership(request)
+    if not membership:
+        return queryset.none()
+
+    tenant_filter = Q(lead__consultancy_id=membership.consultancy_id) | Q(
+        student__consultancy_id=membership.consultancy_id
+    )
+    if membership.role == 'staff':
+        tenant_filter &= (
+            Q(lead__assigned_to=request.user)
+            | Q(student__enrolled_by=request.user)
+            | Q(assigned_to=request.user)
+        )
+    elif membership.role not in ('owner', 'admin'):
+        return queryset.none()
+
+    return queryset.filter(tenant_filter).distinct()
+
+
 class LeadViewSet(viewsets.ModelViewSet):
     queryset = Lead.objects.all()
     permission_classes = [IsAuthenticated]
@@ -412,11 +444,15 @@ class CounsellingNoteViewSet(viewsets.ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-            self.permission_denied(request, message='Admin or Staff permissions required.')
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
+            self.permission_denied(request, message='Active consultancy membership required.')
 
     def get_queryset(self):
-        qs = CounsellingNote.objects.select_related('lead', 'student', 'author').all()
+        qs = _scope_related_records(
+            CounsellingNote.objects.select_related('lead', 'student', 'author').all(),
+            self.request,
+        )
         lead_id = self.request.query_params.get('lead')
         student_id = self.request.query_params.get('student')
         if lead_id:
@@ -446,11 +482,15 @@ class FollowUpViewSet(viewsets.ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-            self.permission_denied(request, message='Admin or Staff permissions required.')
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
+            self.permission_denied(request, message='Active consultancy membership required.')
 
     def get_queryset(self):
-        qs = FollowUp.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all()
+        qs = _scope_related_records(
+            FollowUp.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all(),
+            self.request,
+        )
         lead_id = self.request.query_params.get('lead')
         student_id = self.request.query_params.get('student')
         status_param = self.request.query_params.get('status')
@@ -538,11 +578,15 @@ class TaskViewSet(viewsets.ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-            self.permission_denied(request, message='Admin or Staff permissions required.')
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
+            self.permission_denied(request, message='Active consultancy membership required.')
 
     def get_queryset(self):
-        qs = Task.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all()
+        qs = _scope_related_records(
+            Task.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all(),
+            self.request,
+        )
         lead_id = self.request.query_params.get('lead')
         student_id = self.request.query_params.get('student')
         status_param = self.request.query_params.get('status')
@@ -616,11 +660,15 @@ class AppointmentViewSet(viewsets.ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-            self.permission_denied(request, message='Admin or Staff permissions required.')
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
+            self.permission_denied(request, message='Active consultancy membership required.')
 
     def get_queryset(self):
-        qs = Appointment.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all()
+        qs = _scope_related_records(
+            Appointment.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all(),
+            self.request,
+        )
         lead_id = self.request.query_params.get('lead')
         student_id = self.request.query_params.get('student')
         status_param = self.request.query_params.get('status')
