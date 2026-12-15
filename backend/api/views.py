@@ -88,6 +88,11 @@ def _active_tenant_membership(request):
     )
 
 
+def _has_tenant_role(request, *roles):
+    membership = _active_tenant_membership(request)
+    return bool(membership and membership.role in roles)
+
+
 def _scope_related_records(queryset, request):
     """
     Restrict CRM child records to the active tenant. Staff see only records
@@ -1452,11 +1457,8 @@ def convert_lead_to_student(request, lead_id):
     """
     from django.db import IntegrityError, transaction
 
-    is_staff_or_admin = (
-        request.user.is_superuser
-        or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    )
+    membership = _active_tenant_membership(request)
+    is_staff_or_admin = bool(membership and membership.role in ('owner', 'admin', 'staff'))
     if not is_staff_or_admin:
         return Response(
             {'error': 'Admin or Staff permissions required.'},
@@ -2346,13 +2348,17 @@ def reset_student_password(request, student_id):
         )
 
     try:
-        student = StudentProfile.objects.select_related('user', 'enrolled_by').get(pk=student_id)
+        student = StudentProfile.objects.select_related('user', 'enrolled_by').get(
+            pk=student_id, consultancy_id=membership.consultancy_id
+        )
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     # Staff can only reset passwords for students they enrolled
-    if not request.user.is_superuser:
-        if student.enrolled_by_id != request.user.id:
+    if membership.role == 'staff':
+        if student.enrolled_by_id != request.user.id and not (
+            student.lead_id and student.lead.assigned_to_id == request.user.id
+        ):
             return Response(
                 {'error': 'You can only reset passwords for students you personally enrolled.'},
                 status=status.HTTP_403_FORBIDDEN
@@ -2429,19 +2435,19 @@ def manage_student_applications(request, student_id):
     GET  /api/students/{student_id}/applications/ — List applications for a student.
     POST /api/students/{student_id}/applications/ — Create a new application for a student.
     """
-    is_staff_or_admin = (
-        request.user.is_superuser or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    )
+    membership = _active_tenant_membership(request)
+    is_staff_or_admin = bool(membership and membership.role in ('owner', 'admin', 'staff'))
     if is_staff_or_admin:
-        consultancy = get_active_consultancy_for_user(
-            request.user, request.headers.get('X-Consultancy-ID')
-        )
-        if not consultancy:
-            return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+        consultancy = membership.consultancy
         student_qs = StudentProfile.objects.filter(consultancy=consultancy)
+        if membership.role == 'staff':
+            student_qs = student_qs.filter(
+                Q(enrolled_by=request.user) | Q(lead__assigned_to=request.user)
+            )
     else:
-        student_qs = StudentProfile.objects.filter(user=request.user)
+        student_qs = StudentProfile.objects.filter(
+            user=request.user, consultancy__is_active=True
+        )
 
     try:
         student = student_qs.get(pk=student_id)
