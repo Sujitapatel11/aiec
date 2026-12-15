@@ -11,6 +11,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from api.models import (
+from test_tenancy_helpers import attach_test_membership
     Application,
     ApplicationWorkflowProgress,
     Country,
@@ -63,6 +64,8 @@ class ApplicationWorkflowTests(TestCase):
             country_name=self.country.name,
             intake='Fall 2027',
         )
+        attach_test_membership(self.staff)
+
         self.client = APIClient()
         self.client.force_authenticate(user=self.staff)
 
