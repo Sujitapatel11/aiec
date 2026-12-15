@@ -1605,8 +1605,8 @@ def manage_process_step_detail(request, step_id):
 
     if request.method == 'DELETE':
         # DELETE IS ADMIN ONLY
-        if not request.user.is_superuser:
-            return Response({'error': 'Delete action requires Admin permissions.'}, status=status.HTTP_403_FORBIDDEN)
+        if not _has_tenant_role(request, 'owner', 'admin'):
+            return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
         step.delete()
         return Response({'message': 'Process step deleted successfully.'})
@@ -2402,11 +2402,7 @@ def manage_student_applications(request, student_id):
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student profile not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
     is_own_student = hasattr(request.user, 'student_profile') and request.user.student_profile.id == student.id
 
     if not (is_staff_or_admin or is_own_student):
@@ -2522,11 +2518,7 @@ def manage_application_detail(request, pk):
     except Application.DoesNotExist:
         return Response({'error': 'Application not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
     is_own_student = hasattr(request.user, 'student_profile') and request.user.student_profile.id == app.student.id
 
     if not _can_access_application(request, app):
@@ -2583,8 +2575,8 @@ def manage_application_detail(request, pk):
         if not is_staff_or_admin:
             return Response({'error': 'Students are not authorized to delete applications.'}, status=status.HTTP_403_FORBIDDEN)
 
-        if not request.user.is_superuser:
-            return Response({'error': 'Admin permissions required to delete applications.'}, status=status.HTTP_403_FORBIDDEN)
+        if not _has_tenant_role(request, 'owner', 'admin'):
+            return Response({'error': 'Consultancy admin permissions required to delete applications.'}, status=403)
 
         app.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -2677,11 +2669,7 @@ def manage_application_offers(request, pk):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
 
     if request.method == 'GET':
         offers = application.offers.select_related('offer_document', 'application__student').all()
@@ -2718,11 +2706,7 @@ def manage_application_offer_detail(request, pk, offer_id):
     except ApplicationOffer.DoesNotExist:
         return Response({'error': 'Offer not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
 
     if request.method == 'GET':
         return Response(ApplicationOfferSerializer(offer, context={'request': request}).data)
@@ -2756,11 +2740,7 @@ def manage_offer_detail_by_id(request, offer_id):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
 
     if request.method == 'GET':
         return Response(ApplicationOfferSerializer(offer, context={'request': request}).data)
@@ -2895,11 +2875,7 @@ def complete_application_workflow_step(request, pk, step_id):
     except Application.DoesNotExist:
         return Response({'error': 'Application not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
     is_own_student = (
         hasattr(request.user, 'student_profile')
         and request.user.student_profile.id == app.student_id
