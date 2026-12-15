@@ -13,6 +13,8 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from test_tenancy_helpers import attach_test_membership
+
 from api.models import (
     Application,
     ApplicationDocumentRequirement,
@@ -53,6 +55,8 @@ class ApplicationDocumentChecklistTests(TestCase):
         self.unauthorized_user = User.objects.create_user(
             username='phase25_unauthorized', password='OtherPass123!'
         )
+        attach_test_membership(self.staff, role='staff')
+        attach_test_membership(self.admin, role='admin')
         self.student = StudentProfile.objects.create(
             user=self.student_user,
             full_name='Phase 2.5 Student',
