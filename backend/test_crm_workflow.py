@@ -12,6 +12,7 @@ from django.contrib.auth.models import Group, User
 from django.test import TestCase
 from rest_framework.test import APIClient
 from api.models import Lead, LeadActivity
+from test_tenancy_helpers import attach_test_membership
 
 
 class CRMWorkflowTests(TestCase):
@@ -36,6 +37,10 @@ class CRMWorkflowTests(TestCase):
             username='crm_student', password='StudentPass123!', first_name='Student', last_name='User'
         )
         self.student.groups.add(student_group)
+
+        attach_test_membership(self.admin)
+        attach_test_membership(self.staff1)
+        attach_test_membership(self.staff2)
 
         self.client = APIClient()
         self.lead_payload = {
