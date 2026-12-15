@@ -1863,14 +1863,18 @@ def upload_student_document(request):
     target_student_id = request.data.get('student_id', None)
 
     # Resolve target student profile
-    is_staff_or_admin = (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists())
-    is_student_user = StudentProfile.objects.filter(user=request.user).exists()
+    membership = _active_tenant_membership(request)
+    is_staff_or_admin = bool(membership and membership.role in ('owner', 'admin', 'staff'))
+    student_profile = StudentProfile.objects.filter(
+        user=request.user, consultancy__is_active=True
+    ).first()
+    is_student_user = student_profile is not None
 
     if not (is_staff_or_admin or is_student_user):
         return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
     if is_student_user and not is_staff_or_admin:
-        student = request.user.student_profile
+        student = student_profile
         # If student_id passed, verify it matches
         if target_student_id:
             if str(student.id) != str(target_student_id) and str(student.student_id) != str(target_student_id):
@@ -1879,16 +1883,15 @@ def upload_student_document(request):
         # Staff/Admin uploading
         if not target_student_id:
             return Response({'error': 'student_id is required for staff document upload.'}, status=status.HTTP_400_BAD_REQUEST)
-        consultancy = get_active_consultancy_for_user(
-            request.user, request.headers.get('X-Consultancy-ID')
-        )
-        if not consultancy:
-            return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+        if not membership:
+            return Response({'error': 'An active consultancy membership is required.'}, status=403)
         try:
             if str(target_student_id).isdigit():
-                student = StudentProfile.objects.get(pk=target_student_id, consultancy=consultancy)
+                student = StudentProfile.objects.select_related('lead').get(pk=target_student_id, consultancy_id=membership.consultancy_id)
             else:
-                student = StudentProfile.objects.get(student_id=target_student_id, consultancy=consultancy)
+                student = StudentProfile.objects.select_related('lead').get(student_id=target_student_id, consultancy_id=membership.consultancy_id)
+            if membership.role == 'staff' and not _staff_can_access_student(membership, student):
+                return Response({'error': 'You may only upload documents for assigned students.'}, status=403)
         except StudentProfile.DoesNotExist:
             return Response({'error': 'Student profile not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1985,29 +1988,35 @@ def list_student_documents(request, student_id=None):
     List student documents.
     Students see only their own documents. Staff/Admin see student's or all documents.
     """
-    is_staff_or_admin = (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists())
-    is_student_user = StudentProfile.objects.filter(user=request.user).exists()
+    membership = _active_tenant_membership(request)
+    is_staff_or_admin = bool(membership and membership.role in ('owner', 'admin', 'staff'))
+    student_profile = StudentProfile.objects.filter(
+        user=request.user, consultancy__is_active=True
+    ).first()
+    is_student_user = student_profile is not None
 
     if is_student_user and not is_staff_or_admin:
-        docs = request.user.student_profile.documents.all()
+        docs = student_profile.documents.all()
     elif is_staff_or_admin:
-        consultancy = get_active_consultancy_for_user(
-            request.user, request.headers.get('X-Consultancy-ID')
-        )
-        if not consultancy:
-            return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
         target_id = student_id or request.query_params.get('student_id')
         if target_id:
             try:
                 if str(target_id).isdigit():
-                    student = StudentProfile.objects.get(pk=target_id, consultancy=consultancy)
+                    student = StudentProfile.objects.select_related('lead').get(pk=target_id, consultancy_id=membership.consultancy_id)
                 else:
-                    student = StudentProfile.objects.get(student_id=target_id, consultancy=consultancy)
+                    student = StudentProfile.objects.select_related('lead').get(student_id=target_id, consultancy_id=membership.consultancy_id)
+                if membership.role == 'staff' and not _staff_can_access_student(membership, student):
+                    return Response({'error': 'You may only access documents for assigned students.'}, status=403)
                 docs = student.documents.all()
             except StudentProfile.DoesNotExist:
                 return Response({'error': 'Student profile not found.'}, status=status.HTTP_404_NOT_FOUND)
         else:
-            docs = StudentDocument.objects.filter(student__consultancy=consultancy)
+            docs = StudentDocument.objects.filter(student__consultancy_id=membership.consultancy_id)
+            if membership.role == 'staff':
+                docs = docs.filter(
+                    Q(student__enrolled_by=request.user)
+                    | Q(student__lead__assigned_to=request.user)
+                )
     else:
         return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
@@ -2023,19 +2032,15 @@ def verify_student_document(request, pk):
     """
     from django.utils import timezone
 
-    is_staff_or_admin = (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists())
-    if not is_staff_or_admin:
-        return Response({'error': 'Staff or Admin permissions required to verify documents.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
     try:
-        doc = StudentDocument.objects.select_related('student').get(
-            pk=pk, student__consultancy=consultancy
+        doc = StudentDocument.objects.select_related('student', 'student__lead').get(
+            pk=pk, student__consultancy_id=membership.consultancy_id
         )
+        if membership.role == 'staff' and not _staff_can_access_student(membership, doc.student):
+            return Response({'error': 'You may only verify documents for assigned students.'}, status=403)
     except StudentDocument.DoesNotExist:
         return Response({'error': 'Student document record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2063,17 +2068,12 @@ def delete_student_document(request, pk):
     Delete a student document. Admin ONLY (Staff receive 403).
     Removes database record AND deletes Cloudinary asset.
     """
-    if not request.user.is_superuser:
-        return Response({'error': 'Delete action requires Admin permissions.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Consultancy admin permissions required.'}, status=403)
     try:
         doc = StudentDocument.objects.select_related('student').get(
-            pk=pk, student__consultancy=consultancy
+            pk=pk, student__consultancy_id=membership.consultancy_id
         )
     except StudentDocument.DoesNotExist:
         return Response({'error': 'Student document record not found.'}, status=status.HTTP_404_NOT_FOUND)
