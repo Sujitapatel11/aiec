@@ -2,6 +2,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.authtoken.models import Token
 from django.contrib.auth import authenticate
 from django.db.models import Count, Q
@@ -712,8 +713,10 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@throttle_classes([ScopedRateThrottle])
 def admin_login(request):
     """Returns a token for valid credentials and matching role."""
+    throttle_scope = 'login'
     username = request.data.get('username', '').strip()
     password = request.data.get('password', '')
     role = request.data.get('role', '').strip().lower()
