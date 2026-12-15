@@ -715,7 +715,7 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
 def admin_login(request):
     """Returns a token for valid credentials and matching role."""
     username = request.data.get('username', '').strip()
-    password = request.data.get('password', '').strip()
+    password = request.data.get('password', '')
     role = request.data.get('role', '').strip().lower()
 
     if not username or not password or not role:
