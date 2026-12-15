@@ -68,6 +68,21 @@ class ConsultancyOwnershipTests(TestCase):
         )
 
 
+    def test_membership_resolver_rejects_anonymous_user(self):
+        from django.contrib.auth.models import AnonymousUser
+
+        self.assertIsNone(get_active_membership_for_user(AnonymousUser()))
+
+    def test_membership_resolver_requires_explicit_selection_for_multiple_tenants(self):
+        ConsultancyMembership.objects.create(
+            consultancy=self.b, user=self.staff_a, role='staff'
+        )
+        self.assertIsNone(get_active_membership_for_user(self.staff_a))
+        selected = get_active_membership_for_user(self.staff_a, str(self.a.pk))
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected.consultancy, self.a)
+        self.assertIsNone(get_active_membership_for_user(self.staff_a, 'not-an-id'))
+
     def test_membership_resolver_returns_authoritative_tenant_role(self):
         membership = get_active_membership_for_user(self.staff_a)
         self.assertIsNotNone(membership)
