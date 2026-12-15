@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from api.models import Lead, LeadActivity, ProcessStep, StudentProfile
+from test_tenancy_helpers import attach_test_membership
 
 
 class StudentSearchTests(TestCase):
@@ -43,6 +44,9 @@ class StudentSearchTests(TestCase):
             phone='555-0101',
             destination_country='Australia',
         )
+        attach_test_membership(self.admin)
+        attach_test_membership(self.staff)
+
         self.lead = self.make_lead()
         self.client = APIClient()
         self.client.force_authenticate(user=self.staff)
