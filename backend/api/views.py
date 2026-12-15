@@ -34,7 +34,11 @@ from .serializers import (
     ApplicationDocumentRequirementSerializer
 )
 from . import cloudinary_service
-from .tenancy import get_active_consultancy_for_user, user_has_consultancy_access
+from .tenancy import (
+    get_active_consultancy_for_user,
+    get_active_membership_for_user,
+    user_has_consultancy_access,
+)
 from .cloudinary_service import (
     is_cloudinary_configured, upload_video_to_cloudinary, delete_video_from_cloudinary,
     upload_document_to_cloudinary, delete_document_from_cloudinary
@@ -722,15 +726,41 @@ def admin_login(request):
     if not user or not user.is_active:
         return Response({'error': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
 
-    # Determine actual_role explicitly
-    if user.is_superuser:
-        actual_role = 'admin'
-    elif user.is_staff or user.groups.filter(name='Staff').exists():
+    # Tenant roles are authoritative only when backed by an active membership.
+    # Global Django flags and groups are deliberately not tenant-role sources.
+    requested_consultancy_id = request.headers.get('X-Consultancy-ID')
+    membership = get_active_membership_for_user(user, requested_consultancy_id)
+    student_profile = None
+
+    if membership and membership.role in ('owner', 'admin'):
+        actual_role = 'admin'  # Existing portal UI uses "admin" for both roles.
+        membership_role = membership.role
+        consultancy_id = membership.consultancy_id
+    elif membership and membership.role == 'staff':
         actual_role = 'staff'
-    elif user.groups.filter(name='Student').exists():
-        actual_role = 'student'
+        membership_role = membership.role
+        consultancy_id = membership.consultancy_id
     else:
-        return Response({'error': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
+        # Students are identities linked to exactly one StudentProfile, not
+        # consultancy membership roles.
+        if requested_consultancy_id not in (None, ''):
+            student_profile = StudentProfile.objects.select_related('consultancy').filter(
+                user=user,
+                consultancy_id=requested_consultancy_id,
+                consultancy__is_active=True,
+            ).first()
+        else:
+            student_profile = StudentProfile.objects.select_related('consultancy').filter(
+                user=user,
+                consultancy__is_active=True,
+            ).first()
+
+        if student_profile:
+            actual_role = 'student'
+            membership_role = None
+            consultancy_id = student_profile.consultancy_id
+        else:
+            return Response({'error': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
 
     if role != actual_role:
         return Response({'error': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
@@ -743,6 +773,8 @@ def admin_login(request):
         'name': user.get_full_name() or user.username,
         'is_superuser': user.is_superuser,
         'role': actual_role,
+        'membership_role': membership_role,
+        'consultancy_id': consultancy_id,
     })
 
 
