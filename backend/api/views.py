@@ -123,13 +123,10 @@ class LeadViewSet(viewsets.ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (
-            request.user.is_superuser
-            or request.user.is_staff
-            or request.user.groups.filter(name='Staff').exists()
-        ):
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
             self.permission_denied(
-                request, message='Admin or Staff permissions required.'
+                request, message='Active consultancy membership required.'
             )
 
     def get_serializer_class(self):
@@ -144,8 +141,15 @@ class LeadViewSet(viewsets.ModelViewSet):
         if not consultancy:
             return Lead.objects.none()
         # For detail view, prefetch nested counselling collections to avoid N+1
+        membership = _active_tenant_membership(self.request)
+        if not membership:
+            return Lead.objects.none()
+        qs = Lead.objects.filter(consultancy=consultancy)
+        if membership.role == 'staff':
+            qs = qs.filter(assigned_to=self.request.user)
+        # For detail view, prefetch nested counselling collections to avoid N+1
         if self.action == 'retrieve':
-            qs = Lead.objects.filter(consultancy=consultancy).prefetch_related(
+            qs = qs.prefetch_related(
                 'activities__author',
                 'counselling_notes__author',
                 'follow_ups__assigned_to',
@@ -157,7 +161,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                 'questionnaire',
             ).select_related('assigned_to')
         else:
-            qs = Lead.objects.filter(consultancy=consultancy).select_related('assigned_to')
+            qs = qs.select_related('assigned_to')
 
         country = self.request.query_params.get('country', '').strip()
         course  = self.request.query_params.get('course', '').strip()
@@ -195,7 +199,7 @@ class LeadViewSet(viewsets.ModelViewSet):
         email = serializer.validated_data['email'].strip().lower()
         phone = normalize_lead_phone(serializer.validated_data['phone'])
 
-        if Lead.objects.filter(email__iexact=email).exists():
+        if Lead.objects.filter(consultancy=consultancy, email__iexact=email).exists():
             return Response(
                 {'error': 'Lead with this email/phone already exists.'},
                 status=status.HTTP_400_BAD_REQUEST
@@ -203,7 +207,9 @@ class LeadViewSet(viewsets.ModelViewSet):
 
         if phone and any(
             normalize_lead_phone(existing_phone) == phone
-            for existing_phone in Lead.objects.values_list('phone', flat=True)
+            for existing_phone in Lead.objects.filter(
+                consultancy=consultancy
+            ).values_list('phone', flat=True)
         ):
             return Response(
                 {'error': 'Lead with this email/phone already exists.'},
@@ -279,7 +285,8 @@ class LeadViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
     def destroy(self, request, *args, **kwargs):
-        if not (request.user.is_superuser or request.user.has_perm('api.can_delete_lead')):
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin'):
             return Response(
                 {'error': 'Access denied. Only admins or authorized staff can delete leads.'},
                 status=status.HTTP_403_FORBIDDEN
@@ -288,8 +295,14 @@ class LeadViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='staff-users')
     def staff_users(self, request):
-        users = User.objects.filter(is_active=True).filter(
-            Q(is_staff=True) | Q(is_superuser=True) | Q(groups__name='Staff')
+        membership = _active_tenant_membership(request)
+        if not membership:
+            return Response({'error': 'Active consultancy membership required.'}, status=403)
+        users = User.objects.filter(
+            consultancy_memberships__consultancy_id=membership.consultancy_id,
+            consultancy_memberships__is_active=True,
+            consultancy_memberships__role='staff',
+            is_active=True,
         ).distinct().order_by('first_name', 'username')
         serializer = StaffUserSerializer(users, many=True)
         return Response(serializer.data)
