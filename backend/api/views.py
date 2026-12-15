@@ -1227,12 +1227,11 @@ def enroll_student(request):
     Generates a secure password and returns it ONCE in response.
     Never stores or logs password in plaintext.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
+    consultancy = membership.consultancy
     if not consultancy:
         return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
 
@@ -1275,16 +1274,18 @@ def manage_students(request):
         page                — 1-based page number (default 1)
         page_size           — results per page (default 20, max 100)
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
+    consultancy = membership.consultancy
     if not consultancy:
         return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
 
-    qs = StudentProfile.objects.filter(consultancy=consultancy).prefetch_related(
+    qs = StudentProfile.objects.filter(consultancy=consultancy)
+    if membership.role == 'staff':
+        qs = qs.filter(Q(enrolled_by=request.user) | Q(lead__assigned_to=request.user))
+    qs = qs.prefetch_related(
         'process_steps__payments', 'documents', 'counselling_notes',
         'follow_ups', 'tasks', 'appointments',
         'applications__course', 'applications__country__workflows__steps',
@@ -1362,8 +1363,11 @@ def manage_student_detail(request, pk):
     if not consultancy:
         return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
 
+    students = StudentProfile.objects.filter(consultancy=consultancy)
+    if membership.role == 'staff':
+        students = students.filter(Q(enrolled_by=request.user) | Q(lead__assigned_to=request.user))
     try:
-        student = StudentProfile.objects.filter(consultancy=consultancy).select_related(
+        student = students.select_related(
             'user', 'enrolled_by', 'lead'
         ).prefetch_related(
             'counselling_notes', 'follow_ups', 'tasks', 'appointments',
@@ -1389,8 +1393,8 @@ def manage_student_detail(request, pk):
 
     if request.method == 'DELETE':
         # DELETE IS ADMIN ONLY (least-privilege rule)
-        if not request.user.is_superuser:
-            return Response({'error': 'Delete action requires Admin permissions.'}, status=status.HTTP_403_FORBIDDEN)
+        if membership.role not in ('owner', 'admin'):
+            return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
         user = student.user
         student.delete()
@@ -1485,8 +1489,10 @@ def convert_lead_to_student(request, lead_id):
             if not serializer.is_valid():
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+            if membership.role == 'staff' and lead.assigned_to_id != request.user.id:
+                return Response({'error': 'You may only convert leads assigned to you.'}, status=403)
             user, profile, generated_password = _create_student_enrollment(
-                serializer.validated_data, request.user, lead=lead
+                serializer.validated_data, request.user, lead=lead, consultancy=consultancy
             )
             lead.status = 'converted'
             lead.save(update_fields=['status', 'updated_at'])
