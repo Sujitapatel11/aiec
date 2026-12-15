@@ -13,7 +13,7 @@ import threading
 import re
 
 from .models import (
-    Lead, LeadActivity, Questionnaire, Country, Course,
+    Lead, LeadActivity, Questionnaire, Country, Course, ConsultancyMembership,
     StudentProfile, ProcessStep, Payment, VideoTestimonial, StudentDocument,
     DEFAULT_CHECKLIST_TEMPLATE, _get_default_checklist,
     CounsellingNote, FollowUp, Task, Appointment, Application, ApplicationOffer,
@@ -91,6 +91,22 @@ def _active_tenant_membership(request):
 def _has_tenant_role(request, *roles):
     membership = _active_tenant_membership(request)
     return bool(membership and membership.role in roles)
+
+
+def _staff_can_access_student(membership, student):
+    if not membership or membership.role != 'staff':
+        return False
+    return (
+        student.enrolled_by_id == membership.user_id
+        or (
+            student.lead_id is not None
+            and student.lead.assigned_to_id == membership.user_id
+        )
+    )
+
+
+def _staff_or_admin(request):
+    return _has_tenant_role(request, 'owner', 'admin', 'staff')
 
 
 def _scope_related_records(queryset, request):
@@ -1026,183 +1042,141 @@ def chat_counsellor(request):
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def manage_users(request):
-    """List all staff or create a new staff member. Admin only."""
-    if not request.user.is_superuser:
-        return Response({'error': 'Admin access required.'}, status=403)
+    """List or create staff within the selected consultancy tenant."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Consultancy admin permissions required.'}, status=403)
 
     if request.method == 'GET':
-        users = User.objects.filter(is_staff=True).order_by('-date_joined')
-        data = [{
-            'id':         u.id,
-            'username':   u.username,
-            'name':       u.get_full_name() or u.username,
-            'email':      u.email,
-            'role':       'admin' if u.is_superuser else 'staff',
-            'is_active':  u.is_active,
-            'date_joined': u.date_joined.strftime('%d %b %Y'),
-        } for u in users]
-        return Response(data)
+        memberships = ConsultancyMembership.objects.filter(
+            consultancy_id=membership.consultancy_id,
+            role__in=('admin', 'staff'),
+        ).select_related('user').order_by('-created_at')
+        return Response([{
+            'id': row.user_id,
+            'username': row.user.username,
+            'name': row.user.get_full_name() or row.user.username,
+            'email': row.user.email,
+            'role': row.role,
+            'is_active': row.is_active and row.user.is_active,
+            'date_joined': row.user.date_joined.strftime('%d %b %Y'),
+        } for row in memberships])
 
-    # POST — create new staff
-    username   = request.data.get('username', '').strip()
-    password   = request.data.get('password', '').strip()
+    username = request.data.get('username', '').strip()
+    password = request.data.get('password', '')
     first_name = request.data.get('first_name', '').strip()
-    last_name  = request.data.get('last_name', '').strip()
-    email      = request.data.get('email', '').strip()
-    role       = request.data.get('role', 'staff')  # 'staff' or 'admin'
+    last_name = request.data.get('last_name', '').strip()
+    email = request.data.get('email', '').strip()
+    role = request.data.get('role', 'staff').strip().lower()
 
+    if role not in ('staff', 'admin'):
+        return Response({'error': 'Role must be staff or admin.'}, status=400)
+    if role == 'admin' and membership.role != 'owner':
+        return Response({'error': 'Only the consultancy owner can assign admin role.'}, status=403)
     if not username or not password:
         return Response({'error': 'Username and password are required.'}, status=400)
     if User.objects.filter(username=username).exists():
         return Response({'error': 'Username already exists.'}, status=400)
-    
     pwd_error = validate_password_strength(password)
     if pwd_error:
         return Response({'error': pwd_error}, status=400)
 
-    user = User.objects.create_user(
-        username=username, password=password,
-        email=email, first_name=first_name, last_name=last_name,
-        is_staff=True, is_superuser=(role == 'admin'), is_active=True,
-    )
-    if role == 'staff':
-        staff_group, _ = Group.objects.get_or_create(name='Staff')
-        user.groups.add(staff_group)
+    from django.db import transaction
+    with transaction.atomic():
+        user = User.objects.create_user(
+            username=username, password=password, email=email,
+            first_name=first_name, last_name=last_name,
+            is_staff=False, is_superuser=False, is_active=True,
+        )
+        ConsultancyMembership.objects.create(
+            consultancy_id=membership.consultancy_id,
+            user=user,
+            role=role,
+            is_active=True,
+        )
+
     return Response({
         'id': user.id, 'username': user.username,
         'name': user.get_full_name() or user.username,
         'role': role, 'is_active': True,
-        'message': f'Staff member "{username}" created successfully.'
+        'message': f'Staff member "{username}" created successfully.',
     }, status=201)
 
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def create_staff(request):
-    """Create a new staff member account. Admin-only (is_superuser check)."""
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Admin access required. Staff members cannot create staff accounts.'},
-            status=status.HTTP_403_FORBIDDEN
-        )
-
-    full_name = request.data.get('full_name') or request.data.get('name', '')
-    full_name = str(full_name).strip()
-    username = request.data.get('username', '').strip()
-    email = request.data.get('email', '').strip()
-    phone = request.data.get('phone', '').strip()
-    password = request.data.get('password', '').strip()
-
-    if not full_name or not username or not password:
-        return Response({'error': 'Full name, username, and password are required.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    if User.objects.filter(username=username).exists():
-        return Response({'error': 'Username already exists.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    pwd_error = validate_password_strength(password)
-    if pwd_error:
-        return Response({'error': pwd_error}, status=status.HTTP_400_BAD_REQUEST)
-
+    """Compatibility endpoint; creates a staff membership in the active tenant."""
+    data = request.data.copy()
+    full_name = str(data.get('full_name') or data.get('name') or '').strip()
     name_parts = full_name.split(maxsplit=1)
-    first_name = name_parts[0] if name_parts else ''
-    last_name = name_parts[1] if len(name_parts) > 1 else ''
-
-    user = User.objects.create_user(
-        username=username,
-        email=email,
-        password=password,
-        first_name=first_name,
-        last_name=last_name,
-        is_staff=True,
-        is_superuser=False,
-        is_active=True
-    )
-
-    staff_group, _ = Group.objects.get_or_create(name='Staff')
-    user.groups.add(staff_group)
-
-    return Response({
-        'id': user.id,
-        'username': user.username,
-        'name': user.get_full_name() or user.username,
-        'full_name': user.get_full_name() or user.username,
-        'email': user.email,
-        'phone': phone,
-        'role': 'staff',
-        'is_active': True,
-        'message': f'Staff member "{username}" created successfully.'
-    }, status=status.HTTP_201_CREATED)
-
+    data['first_name'] = name_parts[0] if name_parts else ''
+    data['last_name'] = name_parts[1] if len(name_parts) > 1 else ''
+    data['role'] = 'staff'
+    request._full_data = data
+    return manage_users(request)
 
 
 @api_view(['GET', 'PATCH', 'DELETE'])
 @permission_classes([IsAuthenticated])
 def manage_user_detail(request, user_id):
-    """Get, update, or deactivate a staff member. Admin only."""
-    if not request.user.is_superuser:
-        return Response({'error': 'Admin access required.'}, status=403)
+    """Read, update, or deactivate a user's membership in the active tenant."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Consultancy admin permissions required.'}, status=403)
 
     try:
-        user = User.objects.get(id=user_id, is_staff=True)
-    except User.DoesNotExist:
+        target_membership = ConsultancyMembership.objects.select_related('user').get(
+            user_id=user_id,
+            consultancy_id=membership.consultancy_id,
+            role__in=('admin', 'staff'),
+        )
+    except ConsultancyMembership.DoesNotExist:
         return Response({'error': 'User not found.'}, status=404)
 
-    # Prevent admin from deactivating themselves
-    if user.id == request.user.id:
-        return Response({'error': 'You cannot modify your own account.'}, status=400)
+    if target_membership.user_id == request.user.id:
+        return Response({'error': 'You cannot modify your own membership.'}, status=400)
+    if membership.role == 'admin' and target_membership.role == 'admin':
+        return Response({'error': 'Admins cannot modify another admin or owner.'}, status=403)
 
+    target = target_membership.user
     if request.method == 'GET':
         return Response({
-            'id': user.id, 'username': user.username,
-            'name': user.get_full_name(), 'email': user.email,
-            'role': 'admin' if user.is_superuser else 'staff',
-            'is_active': user.is_active,
-            'date_joined': user.date_joined.strftime('%d %b %Y'),
+            'id': target.id, 'username': target.username,
+            'name': target.get_full_name(), 'email': target.email,
+            'role': target_membership.role,
+            'is_active': target_membership.is_active and target.is_active,
+            'date_joined': target.date_joined.strftime('%d %b %Y'),
         })
 
     if request.method == 'PATCH':
-        # Update fields — password changes are intentionally NOT handled here.
-        # Use POST /api/auth/staff/<id>/reset-password/ instead (Admin-only,
-        # full strength validation, token invalidation). This keeps a single
-        # auditable path for all password changes.
         if 'password' in request.data:
-            return Response(
-                {'error': 'Password changes are not allowed via this endpoint. '
-                          'Use POST /api/auth/staff/<id>/reset-password/ instead.'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        if 'is_active' in request.data:
-            user.is_active = request.data['is_active']
+            return Response({'error': 'Use the dedicated password reset endpoint.'}, status=400)
         if 'role' in request.data:
-            user.is_superuser = request.data['role'] == 'admin'
-            if request.data['role'] == 'staff':
-                staff_group, _ = Group.objects.get_or_create(name='Staff')
-                user.groups.add(staff_group)
+            new_role = str(request.data['role']).lower()
+            if new_role not in ('staff', 'admin'):
+                return Response({'error': 'Role must be staff or admin.'}, status=400)
+            if new_role == 'admin' and membership.role != 'owner':
+                return Response({'error': 'Only the consultancy owner can assign admin role.'}, status=403)
+            target_membership.role = new_role
+        if 'is_active' in request.data:
+            target_membership.is_active = bool(request.data['is_active'])
         if 'email' in request.data:
-            user.email = request.data['email']
+            target.email = request.data['email']
         if 'first_name' in request.data:
-            user.first_name = request.data['first_name']
+            target.first_name = request.data['first_name']
         if 'last_name' in request.data:
-            user.last_name = request.data['last_name']
-        user.save()
-
-        # Revoke token if deactivated
-        if not user.is_active:
-            Token.objects.filter(user=user).delete()
-
+            target.last_name = request.data['last_name']
+        target.save(update_fields=['email', 'first_name', 'last_name'])
+        target_membership.save(update_fields=['role', 'is_active'])
         return Response({
-            'id': user.id, 'username': user.username,
-            'is_active': user.is_active,
-            'role': 'admin' if user.is_superuser else 'staff',
-            'message': 'Updated successfully.'
+            'id': target.id, 'is_active': target_membership.is_active,
+            'role': target_membership.role, 'message': 'Updated successfully.',
         })
 
-    if request.method == 'DELETE':
-        # Soft delete — just deactivate, never hard delete
-        user.is_active = False
-        user.save()
-        Token.objects.filter(user=user).delete()
-        return Response({'message': f'"{user.username}" has been deactivated.'})
+    target_membership.is_active = False
+    target_membership.save(update_fields=['is_active'])
+    return Response({'message': f'"{target.username}" has been deactivated in this consultancy.'})
 
 
 # ── Student Enrollment & Process Tracking Views ────────────────────────────
@@ -2321,109 +2295,64 @@ def confirm_password_reset(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def reset_student_password(request, student_id):
-    """
-    Admin or authorized Staff resets a student's password directly.
-    No email/SMTP — caller sets the password and communicates it to the student.
-
-    Permission rules:
-      - Admin (is_superuser): can reset any student's password.
-      - Staff: can reset ONLY students they personally enrolled
-               (StudentProfile.enrolled_by == request.user).
-      - Everyone else: 403.
-
-    Password policy: same full validate_password_strength() used at enrollment
-    (min 8 chars, letter+digit mix, weak-pattern blacklist). Never returned in
-    response. Stored as PBKDF2 hash via set_password().
-    Existing DRF auth token for that student is invalidated on success.
-    """
-    is_staff_or_admin = (
-        request.user.is_superuser
-        or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    )
-    if not is_staff_or_admin:
-        return Response(
-            {'error': 'Admin or Staff permissions required.'},
-            status=status.HTTP_403_FORBIDDEN
-        )
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     try:
-        student = StudentProfile.objects.select_related('user', 'enrolled_by').get(
-            pk=student_id, consultancy_id=membership.consultancy_id
+        student = StudentProfile.objects.select_related('user', 'enrolled_by', 'lead').get(
+            pk=student_id, consultancy_id=membership.consultancy_id,
+            consultancy__is_active=True,
         )
     except StudentProfile.DoesNotExist:
-        return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({'error': 'Student record not found.'}, status=404)
 
-    # Staff can only reset passwords for students they enrolled
-    if membership.role == 'staff':
-        if student.enrolled_by_id != request.user.id and not (
-            student.lead_id and student.lead.assigned_to_id == request.user.id
-        ):
-            return Response(
-                {'error': 'You can only reset passwords for students you personally enrolled.'},
-                status=status.HTTP_403_FORBIDDEN
-            )
+    if membership.role == 'staff' and not _staff_can_access_student(membership, student):
+        return Response({'error': 'You may only reset passwords for assigned students.'}, status=403)
 
-    new_password = request.data.get('new_password', '').strip()
+    new_password = request.data.get('new_password', '')
     if not new_password:
-        return Response({'error': 'new_password is required.'}, status=status.HTTP_400_BAD_REQUEST)
-
+        return Response({'error': 'new_password is required.'}, status=400)
     pwd_error = validate_password_strength(new_password)
     if pwd_error:
-        return Response({'error': pwd_error}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'error': pwd_error}, status=400)
 
-    # Set password — Django hashes with PBKDF2, never stored/returned in plaintext
     student.user.set_password(new_password)
-    student.user.save()
-
-    # Invalidate existing DRF token → student must re-login with new password
+    student.user.save(update_fields=['password'])
     Token.objects.filter(user=student.user).delete()
-
-    return Response(
-        {'message': f"Password for student '{student.full_name}' has been reset successfully."},
-        status=status.HTTP_200_OK
-    )
+    return Response({'message': 'Student password reset successfully.'}, status=200)
 
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def reset_staff_password(request, user_id):
-    """
-    Admin-only endpoint to reset any staff member's password.
-    Staff cannot use this endpoint — 403 for non-superusers.
-
-    Same full password policy as account creation.
-    Existing DRF auth token invalidated on success.
-    """
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Admin access required. Staff cannot reset other staff passwords.'},
-            status=status.HTTP_403_FORBIDDEN
-        )
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Consultancy admin permissions required.'}, status=403)
 
     try:
-        target = User.objects.get(id=user_id, is_staff=True)
-    except User.DoesNotExist:
-        return Response({'error': 'Staff member not found.'}, status=status.HTTP_404_NOT_FOUND)
+        target_membership = ConsultancyMembership.objects.select_related('user').get(
+            user_id=user_id,
+            consultancy_id=membership.consultancy_id,
+            role__in=('admin', 'staff'),
+            is_active=True,
+        )
+    except ConsultancyMembership.DoesNotExist:
+        return Response({'error': 'Staff member not found.'}, status=404)
+    if membership.role == 'admin' and target_membership.role != 'staff':
+        return Response({'error': 'Admins may reset passwords for staff only.'}, status=403)
 
-    new_password = request.data.get('new_password', '').strip()
+    new_password = request.data.get('new_password', '')
     if not new_password:
-        return Response({'error': 'new_password is required.'}, status=status.HTTP_400_BAD_REQUEST)
-
+        return Response({'error': 'new_password is required.'}, status=400)
     pwd_error = validate_password_strength(new_password)
     if pwd_error:
-        return Response({'error': pwd_error}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'error': pwd_error}, status=400)
 
-    target.set_password(new_password)
-    target.save()
-
-    # Invalidate token → forces re-login
-    Token.objects.filter(user=target).delete()
-
-    return Response(
-        {'message': f"Password for '{target.username}' has been reset successfully."},
-        status=status.HTTP_200_OK
-    )
+    target_membership.user.set_password(new_password)
+    target_membership.user.save(update_fields=['password'])
+    Token.objects.filter(user=target_membership.user).delete()
+    return Response({'message': 'Staff password reset successfully.'}, status=200)
 
 
 # ── Application Management API (Phase 2.1) ──────────────────────────────────
