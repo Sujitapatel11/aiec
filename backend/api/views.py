@@ -75,6 +75,10 @@ class LoginRateThrottle(ScopedRateThrottle):
     scope = 'login'
 
 
+class PasswordResetRateThrottle(ScopedRateThrottle):
+    scope = 'password_reset'
+
+
 # ── Admin-only viewsets ────────────────────────────────────────────────────
 
 CRM_LEAD_SOURCES = {'ai_assessment', 'whatsapp_inquiry', 'chatbot', 'crm_manual'}
@@ -2092,6 +2096,7 @@ def delete_student_document(request, pk):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@throttle_classes([PasswordResetRateThrottle])
 def request_password_reset(request):
     """
     Step 1 of password reset.
@@ -2254,8 +2259,8 @@ def confirm_password_reset(request):
 
     uidb64 = request.data.get('uidb64', '').strip()
     token = request.data.get('token', '').strip()
-    new_password = request.data.get('new_password', '').strip()
-    confirm_password = request.data.get('confirm_password', '').strip()
+    new_password = request.data.get('new_password', '')
+    confirm_password = request.data.get('confirm_password', '')
 
     # 1. Required fields
     if not all([uidb64, token, new_password, confirm_password]):
