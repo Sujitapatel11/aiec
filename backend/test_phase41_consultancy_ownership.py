@@ -10,7 +10,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from api.models import Consultancy, ConsultancyMembership, Lead, StudentProfile, Application
-from api.tenancy import get_active_consultancy_for_user
+from api.tenancy import get_active_consultancy_for_user, get_active_membership_for_user
 
 
 class ConsultancyOwnershipTests(TestCase):
@@ -66,6 +66,33 @@ class ConsultancyOwnershipTests(TestCase):
         self.assertIsNone(
             get_active_consultancy_for_user(self.staff_a, 'not-an-id')
         )
+
+
+    def test_membership_resolver_returns_authoritative_tenant_role(self):
+        membership = get_active_membership_for_user(self.staff_a)
+        self.assertIsNotNone(membership)
+        self.assertEqual(membership.consultancy, self.a)
+        self.assertEqual(membership.role, 'admin')
+
+    def test_inactive_membership_is_not_resolved(self):
+        ConsultancyMembership.objects.filter(
+            consultancy=self.a, user=self.staff_a
+        ).update(is_active=False)
+        self.assertIsNone(get_active_membership_for_user(self.staff_a))
+        self.assertIsNone(get_active_consultancy_for_user(self.staff_a))
+
+    def test_inactive_tenant_membership_is_not_resolved(self):
+        self.a.is_active = False
+        self.a.save(update_fields=['is_active'])
+        self.assertIsNone(get_active_membership_for_user(self.staff_a))
+
+    def test_platform_superuser_without_membership_has_no_tenant_access(self):
+        platform_admin = User.objects.create_superuser(
+            username='platform_admin', email='platform@example.test',
+            password='PlatformPass123!'
+        )
+        self.assertIsNone(get_active_membership_for_user(platform_admin))
+        self.assertIsNone(get_active_consultancy_for_user(platform_admin))
 
     def test_staff_cannot_list_or_retrieve_another_tenant_student(self):
         self.client.force_authenticate(user=self.staff_a)
