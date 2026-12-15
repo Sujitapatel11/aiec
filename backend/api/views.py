@@ -1732,8 +1732,8 @@ def manage_video_testimonials(request):
     """
     List all video testimonials (published + drafts). Accessible to Admin + Staff.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    if not _staff_or_admin(request):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     videos = VideoTestimonial.objects.all()
     serializer = VideoTestimonialSerializer(videos, many=True)
@@ -1748,8 +1748,8 @@ def upload_video_testimonial(request):
     Validates file format (MP4, MOV, WEBM, AVI, MKV) and max file size (100MB).
     Gracefully returns error if Cloudinary is not configured in backend/.env.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    if not _staff_or_admin(request):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     video_file = request.FILES.get('file') or request.FILES.get('video')
     if not video_file:
@@ -1810,8 +1810,8 @@ def manage_video_testimonial_detail(request, pk):
     PATCH: Toggle is_published or update details (Admin + Staff).
     DELETE: Delete record AND remove file from Cloudinary (Admin ONLY - 403 for Staff).
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    if not _staff_or_admin(request):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     try:
         testimonial = VideoTestimonial.objects.get(pk=pk)
@@ -1830,8 +1830,8 @@ def manage_video_testimonial_detail(request, pk):
 
     if request.method == 'DELETE':
         # DELETE ACTION IS ADMIN ONLY (least-privilege enforcement)
-        if not request.user.is_superuser:
-            return Response({'error': 'Delete action requires Admin permissions.'}, status=status.HTTP_403_FORBIDDEN)
+        if not _has_tenant_role(request, 'owner', 'admin'):
+            return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
         # Delete asset from Cloudinary
         delete_video_from_cloudinary(testimonial.public_id)
