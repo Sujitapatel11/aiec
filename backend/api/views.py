@@ -5,6 +5,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.authtoken.models import Token
 from django.contrib.auth import authenticate
+from django.utils import timezone
+from datetime import timedelta
 from django.db.models import Count, Q
 from django.utils import timezone
 import secrets
@@ -844,10 +846,18 @@ def admin_login(request):
                 consultancy__is_active=True,
             ).first()
         else:
-            student_profile = StudentProfile.objects.select_related('consultancy').filter(
-                user=user,
-                consultancy__is_active=True,
-            ).first()
+            student_profiles = list(
+                StudentProfile.objects.select_related('consultancy').filter(
+                    user=user,
+                    consultancy__is_active=True,
+                )[:2]
+            )
+            if len(student_profiles) > 1:
+                return Response(
+                    {'error': 'An active consultancy selection is required.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            student_profile = student_profiles[0] if student_profiles else None
 
         if student_profile:
             actual_role = 'student'
@@ -859,7 +869,10 @@ def admin_login(request):
     if role != actual_role:
         return Response({'error': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
 
-    token, _ = Token.objects.get_or_create(user=user)
+    # Rotate the single DRF token on every successful login. This makes
+    # previously issued credentials unusable if they were copied or leaked.
+    Token.objects.filter(user=user).delete()
+    token = Token.objects.create(user=user)
     return Response({
         'token': token.key,
         'user_id': user.id,
@@ -875,7 +888,7 @@ def admin_login(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def admin_logout(request):
-    request.user.auth_token.delete()
+    Token.objects.filter(user=request.user).delete()
     return Response({'message': 'Logged out.'})
 
 
