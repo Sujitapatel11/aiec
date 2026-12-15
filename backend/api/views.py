@@ -69,6 +69,9 @@ def validate_password_strength(password):
     return None
 
 
+class LoginRateThrottle(ScopedRateThrottle):
+    scope = 'login'
+
 
 # ── Admin-only viewsets ────────────────────────────────────────────────────
 
@@ -781,10 +784,9 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
-@throttle_classes([ScopedRateThrottle])
+@throttle_classes([LoginRateThrottle])
 def admin_login(request):
     """Returns a token for valid credentials and matching role."""
-    throttle_scope = 'login'
     username = request.data.get('username', '').strip()
     password = request.data.get('password', '')
     role = request.data.get('role', '').strip().lower()
