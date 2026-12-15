@@ -134,6 +134,11 @@ CORS_ALLOW_ALL_ORIGINS = False
 
 REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    'DEFAULT_THROTTLE_RATES': {
+        # Uses Django's default cache unless a shared cache is configured.
+        # Production multi-worker deployments must configure Redis/Memcached.
+        'login': os.getenv('LOGIN_THROTTLE_RATE', '5/min'),
+    },
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework.authentication.TokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
