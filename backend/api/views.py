@@ -947,23 +947,30 @@ def capture_lead(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def dashboard_stats(request):
-    total_leads = Lead.objects.count()
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
+
+    leads = Lead.objects.filter(consultancy_id=membership.consultancy_id)
+    if membership.role == 'staff':
+        leads = leads.filter(assigned_to=request.user)
+    total_leads = leads.count()
     status_breakdown = dict(
-        Lead.objects.values_list('status').annotate(count=Count('status'))
+        leads.values_list('status').annotate(count=Count('status'))
     )
-    # Distinct filter options for dropdowns
+    # Distinct filter options are tenant-scoped.
     countries = list(
-        Lead.objects.exclude(recommended_country='')
+        leads.exclude(recommended_country='')
         .values_list('recommended_country', flat=True)
         .distinct().order_by('recommended_country')
     )
     courses = list(
-        Lead.objects.exclude(course_interest='')
+        leads.exclude(course_interest='')
         .values_list('course_interest', flat=True)
         .distinct().order_by('course_interest')
     )
     recent_leads = LeadSerializer(
-        Lead.objects.order_by('-created_at')[:5], many=True
+        leads.order_by('-created_at')[:5], many=True
     ).data
     return Response({
         'total_leads': total_leads,
@@ -2628,15 +2635,28 @@ def manage_application_detail(request, pk):
 
 
 def _can_access_application(request, application):
-    if (
-        request.user.is_superuser
-        or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    ):
-        return user_has_consultancy_access(request.user, application.student.consultancy)
+    membership = _active_tenant_membership(request)
+    if membership:
+        if membership.consultancy_id != application.student.consultancy_id:
+            return False
+        if membership.role in ('owner', 'admin'):
+            return True
+        if membership.role == 'staff':
+            return (
+                application.student.enrolled_by_id == request.user.id
+                or (
+                    application.student.lead_id is not None
+                    and application.student.lead.assigned_to_id == request.user.id
+                )
+            )
+        return False
+
+    # Student self-service is always tied to the authenticated user's own
+    # profile; a platform staff/superuser flag never grants tenant access.
     return StudentProfile.objects.filter(
         pk=application.student_id,
         user=request.user,
+        consultancy__is_active=True,
     ).exists()
 
 
