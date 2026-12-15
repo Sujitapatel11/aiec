@@ -99,11 +99,18 @@ def _scope_related_records(queryset, request):
         student__consultancy_id=membership.consultancy_id
     )
     if membership.role == 'staff':
-        tenant_filter &= (
+        staff_scope = (
             Q(lead__assigned_to=request.user)
             | Q(student__enrolled_by=request.user)
-            | Q(assigned_to=request.user)
         )
+        # Only include the direct assignee relation on models that define it.
+        try:
+            queryset.model._meta.get_field('assigned_to')
+        except Exception:
+            pass
+        else:
+            staff_scope |= Q(assigned_to=request.user)
+        tenant_filter &= staff_scope
     elif membership.role not in ('owner', 'admin'):
         return queryset.none()
 
