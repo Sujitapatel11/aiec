@@ -1,19 +1,14 @@
 from urllib.parse import urlsplit
 
 from django.db import DatabaseError
+from django.utils.deprecation import MiddlewareMixin
 
 
-class VerifiedTenantCorsMiddleware:
+class VerifiedTenantCorsMiddleware(MiddlewareMixin):
     """
     Add CORS permission only for an exact, verified, active tenant primary domain.
     Never reflect arbitrary Origin values and never allow credentialed CORS.
     """
-
-    def __init__(self, get_response):
-        self.get_response = get_response
-
-    def __call__(self, request):
-        return self.get_response(request)
 
     def process_response(self, request, response):
         origin = request.headers.get('Origin', '')
