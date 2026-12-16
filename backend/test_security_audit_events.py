@@ -8,7 +8,7 @@ django.setup()
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.test import TestCase
-from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
+from rest_framework.test import APIClient, APIRequestFactory
 
 from api.models import Consultancy, ConsultancyMembership, SecurityAuditEvent
 from api.views import _write_security_audit_event
@@ -94,7 +94,7 @@ class SecurityAuditEventTests(TestCase):
     def test_audit_writer_filters_unapproved_metadata(self):
         factory = APIRequestFactory()
         request = factory.post("/api/sensitive-action/")
-        force_authenticate(request, user=self.admin)
+        request.user = self.admin
 
         event = _write_security_audit_event(
             request,
@@ -138,7 +138,7 @@ class SecurityAuditEventTests(TestCase):
     def test_missing_tenant_membership_cannot_write_audit_event(self):
         outsider = User.objects.create_user(username="audit_outsider", password="test-pass")
         request = APIRequestFactory().post("/api/sensitive-action/")
-        force_authenticate(request, user=outsider)
+        request.user = outsider
         event = _write_security_audit_event(
             request,
             action="student.export.requested",
