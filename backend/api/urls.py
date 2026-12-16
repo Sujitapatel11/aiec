@@ -15,6 +15,7 @@ urlpatterns = [
     path('students/<int:student_id>/retention-requests/', views.create_student_retention_request),
     path('security/retention-requests/', views.list_student_retention_requests),
     path('security/retention-requests/<int:request_id>/review/', views.review_student_retention_request),
+    path('students/<int:student_id>/retention-preflight/', views.student_retention_preflight),
     path('students/<int:student_id>/legal-holds/', views.place_student_legal_hold),
     path('security/legal-holds/', views.list_student_legal_holds),
     path('security/legal-holds/<int:hold_id>/release/', views.release_student_legal_hold),
