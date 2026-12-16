@@ -1,4 +1,5 @@
 import os
+import csv
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "aiec.settings")
 
@@ -116,8 +117,8 @@ class PrivateStudentDocumentAccessTests(TestCase):
         response = self.client.get(f"/api/students/{self.student.pk}/export/")
         body = response.content.decode()
         self.assertEqual(response.status_code, 200)
-        self.assertIn("'=HYPERLINK(", body)
-        self.assertNotIn("=HYPERLINK(", body)
+        rows = list(csv.reader(body.splitlines()))
+        self.assertEqual(rows[1][2], "'=HYPERLINK(\"https://attacker.example\",\"click\")")
 
     def test_student_cannot_export_another_students_data(self):
         self.client.force_authenticate(user=self.other_student_user)
