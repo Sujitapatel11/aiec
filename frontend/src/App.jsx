@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect } from 'react'
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
 import Navbar from './components/Navbar'
 import Footer from './components/Footer'
 import WhatsAppButton from './components/WhatsAppButton'
@@ -18,6 +18,13 @@ const StudentPortal  = lazy(() => import('./pages/StudentPortal'))
 const CountryDetail  = lazy(() => import('./pages/CountryDetail'))
 const ResetPassword  = lazy(() => import('./pages/ResetPassword'))
 const TenantSettings = lazy(() => import('./pages/TenantSettings'))
+const UrmiNexusLanding = lazy(() => import('./pages/UrmiNexusLanding'))
+
+function AppChrome({ isTenantHost }) {
+  const { pathname } = useLocation()
+  if (isTenantHost || pathname === '/urminexus') return null
+  return <><Navbar /><Footer /><WhatsAppButton /><ChatBot /></>
+}
 
 // Loading spinner
 function PageLoader() {
@@ -50,7 +57,6 @@ export default function App() {
   return (
     <BrowserRouter>
       <div className="min-h-screen flex flex-col">
-        {!isTenantHost && <Navbar />}
         <main className="flex-1">
           <Suspense fallback={<PageLoader />}>
             <Routes>
@@ -62,6 +68,7 @@ export default function App() {
             ) : (
               <>
                 <Route path="/" element={<Home />} />
+              <Route path="/urminexus" element={<UrmiNexusLanding />} />
               <Route path="/apply"               element={<Questionnaire />} />
               <Route path="/results/:id"         element={<Results />} />
               <Route path="/login"               element={<Login />} />
@@ -76,9 +83,7 @@ export default function App() {
             </Routes>
           </Suspense>
         </main>
-        {!isTenantHost && <Footer />}
-        {!isTenantHost && <WhatsAppButton />}
-        {!isTenantHost && <ChatBot />}
+        <AppChrome isTenantHost={isTenantHost} />
       </div>
     </BrowserRouter>
   )
