@@ -114,6 +114,12 @@ def generate_private_document_download_url(public_id, file_name, expires_in_seco
         raise ValueError("Private document storage is not configured.")
     if not public_id or not file_name:
         raise ValueError("Private document metadata is incomplete.")
+    try:
+        expires_in_seconds = int(expires_in_seconds)
+    except (TypeError, ValueError):
+        raise ValueError("Download expiry must be an integer between 60 and 300 seconds.")
+    if not 60 <= expires_in_seconds <= 300:
+        raise ValueError("Download expiry must be between 60 and 300 seconds.")
 
     extension = os.path.splitext(file_name)[1].lower().lstrip(".")
     if extension not in {"pdf", "jpg", "jpeg", "png"}:
