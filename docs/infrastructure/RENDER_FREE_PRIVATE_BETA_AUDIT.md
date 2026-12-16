@@ -70,13 +70,39 @@ This was a configuration failure, not a dependency-installation failure. The Ren
 7. Run local/CI checks on the selected Python version, including Django checks, migration consistency and regression tests.
 8. Deploy only after all required checks pass; verify health, static files, migrations and logs.
 
-## 6. Release gate
+
+## 7. Follow-up inspection — 2026-12-16
+
+The GitHub Actions run for commit `b6a8e1fdce002c3380b08f612cbd68d4292bd717` passed both existing jobs (SQLite backend checks and frontend production build). This does **not** prove PostgreSQL compatibility.
+
+A read-only Render workspace inventory found:
+
+- The `aiec-1` web service is still on the Free plan in Singapore, with auto-deploy enabled for `main`.
+- Its environment-variable names include `DATABASE_URL`; secret values were not retrieved or exposed.
+- No PostgreSQL instance belonging to this workspace is currently listed for AIEC.
+- The only listed PostgreSQL instance is `sujiportfolio-db`, a separate project's Free database. It is suspended due to billing and its recorded expiry date is 2026-12-11. It is not an AIEC database and must not be connected to AIEC.
+- The service has no `REDIS_URL`. The database-cache fallback is therefore the intended zero-cost private-beta option only if the configured AIEC database is durable and supports it.
+
+### CI coverage added
+
+A separate GitHub Actions PostgreSQL 16 service job now applies Django migrations, creates the cache table twice to check repeat-deploy behavior, and performs a cache read/write/delete using the production database-cache settings. The workflow narrows default permissions to read-only; the frontend lockfile recovery step retains write permission only at its job scope.
+
+The PostgreSQL job is ephemeral CI infrastructure, not a hosted production database and not a paid Render resource. Its result must be checked before treating this implementation as validated.
+
+### Current gate
+
+**BLOCKED — AIEC database provider and persistence are unverified.** Do not deploy, create a paid resource, or reuse another project's database. The Render `DATABASE_URL` value must be inspected privately in the Render dashboard to identify the provider/host and verify plan, persistence, connection limits, expiry, backups and restore/export capability. Never paste the full URL or credentials into chat or commit them.
+
+The PostgreSQL CI job validates database/cache compatibility, but cannot prove that the actual Render database has durable storage or a working recovery path.
+
+## 8. Release gate
 
 The service remains **PRIVATE BETA / NOT PRODUCTION READY** until:
 
 - the selected Python runtime matches CI and Render;
 - production settings load with verified environment values;
-- database persistence and restore have been tested;
+- the AIEC database provider, persistence, expiry, limits and restore/export path are verified;
+- PostgreSQL migrations and database-backed cache integration pass CI;
 - throttling/cache behavior is safe for the chosen single-instance topology;
 - uploads are durable and access-controlled;
 - health/readiness checks work;
