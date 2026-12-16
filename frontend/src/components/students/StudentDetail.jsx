@@ -567,6 +567,9 @@ export default function StudentDetail({
         onClick={e => e.stopPropagation()}
       >
         {/* ── Header ─────────────────────────────────────────────────── */}
+        {documentDownloadErrorNotice && (
+          <div className="px-4 sm:px-6 pt-3">{documentDownloadErrorNotice}</div>
+        )}
         <div className="bg-slate-900 text-white px-4 sm:px-6 py-4 sm:py-6 border-b border-slate-800 flex-shrink-0">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2 flex-wrap">
