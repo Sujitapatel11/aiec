@@ -196,3 +196,21 @@ class VerifiedTenantOriginMiddlewareTests(TestCase):
                 with patch('api.models.ConsultancyDomain.objects.filter') as query:
                     query.return_value.exists.return_value = False
                     self.assertFalse(middleware._origin_verified(request))
+
+
+    def test_cors_preflight_returns_204_for_verified_tenant_origin(self):
+        from api.tenant_cors_middleware import VerifiedTenantCorsMiddleware
+        from django.test import RequestFactory
+
+        request = RequestFactory().options(
+            '/api/tenancy/website/',
+            HTTP_ORIGIN='https://tenant.example.com',
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD='PATCH',
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS='authorization,content-type',
+        )
+        with patch('api.models.ConsultancyDomain.objects.filter') as query:
+            query.return_value.exists.return_value = True
+            response = VerifiedTenantCorsMiddleware(lambda req: None).process_request(request)
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response['Access-Control-Allow-Origin'], 'https://tenant.example.com')
+        self.assertIn('Origin', response['Vary'])
