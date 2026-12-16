@@ -1,4 +1,5 @@
 import os
+from datetime import timedelta
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'aiec.settings')
 
@@ -6,8 +7,10 @@ import django
 django.setup()
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework.authtoken.models import Token
 
 from api.models import Consultancy, ConsultancyMembership, Lead, StudentProfile, Application
 from api.tenancy import get_active_consultancy_for_user, get_active_membership_for_user
@@ -124,6 +127,38 @@ class ConsultancyOwnershipTests(TestCase):
         self.client.force_authenticate(user=self.staff_a)
         response = self.client.get(f'/api/applications/{self.app_b.pk}/')
         self.assertEqual(response.status_code, 403)
+
+    def test_login_rotates_existing_token_and_old_token_is_rejected(self):
+        old_token = Token.objects.create(user=self.staff_a)
+
+        response = self.client.post(
+            '/api/auth/login/',
+            {'username': self.staff_a.username, 'password': 'StaffPass123!', 'role': 'admin'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotEqual(response.data['token'], old_token.key)
+        self.assertFalse(Token.objects.filter(key=old_token.key).exists())
+
+        old_client = APIClient()
+        old_client.credentials(HTTP_AUTHORIZATION=f'Token {old_token.key}')
+        self.assertEqual(old_client.get('/api/leads/').status_code, 401)
+
+        new_client = APIClient()
+        new_client.credentials(HTTP_AUTHORIZATION=f"Token {response.data['token']}")
+        self.assertEqual(new_client.get('/api/leads/').status_code, 200)
+
+    @override_settings(AUTH_TOKEN_TTL_SECONDS=60)
+    def test_expired_token_is_rejected_by_api_authentication(self):
+        token = Token.objects.create(user=self.staff_a)
+        Token.objects.filter(pk=token.pk).update(created=timezone.now() - timedelta(seconds=61))
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
+        response = self.client.get('/api/leads/')
+
+        self.assertEqual(response.status_code, 401)
+        self.assertFalse(Token.objects.filter(pk=token.pk).exists())
 
     def test_student_can_only_list_own_applications(self):
         self.client.force_authenticate(user=self.student_user_a)
