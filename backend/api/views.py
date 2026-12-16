@@ -8,6 +8,7 @@ from django.contrib.auth import authenticate
 from django.utils import timezone
 from datetime import timedelta
 from django.db.models import Count, Q
+from django.db import transaction
 from django.utils import timezone
 import secrets
 import os
@@ -1488,7 +1489,16 @@ def manage_student_detail(request, pk):
         serializer = StudentProfileUpdateSerializer(student, data=request.data, partial=True)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        changed_fields = list(serializer.validated_data.keys())
         serializer.save()
+        _write_security_audit_event(
+            request,
+            action='student.profile.update',
+            outcome='success',
+            target_type='student',
+            target_id=student.pk,
+            metadata={'changed_fields': changed_fields},
+        )
         # Return full profile (with steps, documents, totals) after update
         return Response(StudentProfileSerializer(student).data)
 
@@ -1498,9 +1508,18 @@ def manage_student_detail(request, pk):
             return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
         user = student.user
-        student.delete()
-        if user:
-            user.delete()
+        with transaction.atomic():
+            _write_security_audit_event(
+                request,
+                action='student.record.delete',
+                outcome='success',
+                target_type='student',
+                target_id=student.pk,
+                metadata={'reason_code': 'admin_initiated_hard_delete'},
+            )
+            student.delete()
+            if user:
+                user.delete()
         return Response({'message': 'Student record deleted successfully.'})
 
 
@@ -2290,6 +2309,14 @@ def verify_student_document(request, pk):
         doc.rejection_reason = ''
 
     doc.save()
+    _write_security_audit_event(
+        request,
+        action='student.document.verify',
+        outcome='success',
+        target_type='student_document',
+        target_id=doc.pk,
+        metadata={'reason_code': new_status},
+    )
     return Response(StudentDocumentSerializer(doc).data)
 
 
@@ -2315,12 +2342,31 @@ def delete_student_document(request, pk):
         doc.public_id,
         storage_type=doc.storage_type,
     ):
+        _write_security_audit_event(
+            request,
+            action='student.document.delete',
+            outcome='failure',
+            target_type='student_document',
+            target_id=doc.pk,
+            metadata={'reason_code': 'storage_delete_unconfirmed'},
+        )
         return Response(
             {'error': 'Document storage deletion could not be confirmed. The record was retained.'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    doc.delete()
+    consultancy_id = doc.student.consultancy_id
+    document_id = doc.pk
+    with transaction.atomic():
+        doc.delete()
+        SecurityAuditEvent.objects.create(
+            consultancy_id=consultancy_id,
+            actor=request.user,
+            action='student.document.delete',
+            target_type='student_document',
+            target_id=str(document_id),
+            outcome='success',
+        )
     return Response({'message': 'Student document deleted successfully.'})
 
 
