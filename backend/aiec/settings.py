@@ -99,11 +99,15 @@ elif _db_url:
         if str(DATABASES['default']['NAME']) in ('db.sqlite3', ':memory:'):
             DATABASES['default']['NAME'] = BASE_DIR / 'db.sqlite3'
     else:
+        _database_ssl_require = os.getenv(
+            'DATABASE_SSL_REQUIRE',
+            'false' if DEBUG else 'true',
+        ).strip().lower() == 'true'
         DATABASES = {
             'default': dj_database_url.config(
                 default=_db_url,
                 conn_max_age=600,
-                ssl_require=True,
+                ssl_require=_database_ssl_require,
             )
         }
 else:
