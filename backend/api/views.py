@@ -1449,7 +1449,8 @@ def submit_urminexus_early_access(request):
         return Response({'error': 'Enter a valid business email address.'}, status=400)
 
     try:
-        UrmiNexusEarlyAccessRequest.objects.create(
+        with transaction.atomic():
+            UrmiNexusEarlyAccessRequest.objects.create(
             contact_name=name,
             consultancy_name=consultancy,
             email=email,
