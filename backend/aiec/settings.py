@@ -6,12 +6,17 @@ load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-change-me-in-production')
-DEBUG = os.getenv('DEBUG', 'True') == 'True'
+DEBUG = os.getenv('DEBUG', 'True').lower() == 'true'
+if not DEBUG and SECRET_KEY == 'django-insecure-change-me-in-production':
+    raise RuntimeError('SECRET_KEY must be configured when DEBUG is disabled.')
 _allowed_env = os.getenv('ALLOWED_HOSTS', '')
 if _allowed_env:
     ALLOWED_HOSTS = [h.strip() for h in _allowed_env.split(',') if h.strip()]
 else:
-    ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver', '.onrender.com', '.vercel.app', '*']
+    if DEBUG:
+        ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver', '.onrender.com', '.vercel.app']
+    else:
+        raise RuntimeError('ALLOWED_HOSTS must be explicitly configured when DEBUG is disabled.')
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -134,13 +139,33 @@ CORS_ALLOW_ALL_ORIGINS = False
 
 REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    'DEFAULT_THROTTLE_RATES': {
+        # Uses Django's default cache unless a shared cache is configured.
+        # Production multi-worker deployments must configure Redis/Memcached.
+        'login': os.getenv('LOGIN_THROTTLE_RATE', '5/min'),
+        'password_reset': os.getenv('PASSWORD_RESET_THROTTLE_RATE', '3/hour'),
+    },
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
+        'api.authentication.ExpiringTokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
 }
+
+# Production transport/session hardening. TLS termination must be enabled
+# by the hosting platform before setting SECURE_SSL_REDIRECT=true.
+AUTH_TOKEN_TTL_SECONDS = int(os.getenv('AUTH_TOKEN_TTL_SECONDS', '43200'))
+if not DEBUG:
+    SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'true').lower() == 'true'
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+    X_FRAME_OPTIONS = 'DENY'
+    SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv('SECURE_HSTS_INCLUDE_SUBDOMAINS', 'true').lower() == 'true'
+    SECURE_HSTS_PRELOAD = os.getenv('SECURE_HSTS_PRELOAD', 'false').lower() == 'true'
 
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 WHATSAPP_NUMBER = os.getenv('WHATSAPP_NUMBER', '+919999999999')

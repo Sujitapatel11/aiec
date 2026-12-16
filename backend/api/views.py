@@ -1,9 +1,12 @@
 from rest_framework import viewsets, status
-from rest_framework.decorators import api_view, permission_classes, action
+from rest_framework.decorators import api_view, permission_classes, throttle_classes, action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.authtoken.models import Token
 from django.contrib.auth import authenticate
+from django.utils import timezone
+from datetime import timedelta
 from django.db.models import Count, Q
 from django.utils import timezone
 import secrets
@@ -12,7 +15,7 @@ import threading
 import re
 
 from .models import (
-    Lead, LeadActivity, Questionnaire, Country, Course,
+    Lead, LeadActivity, Questionnaire, Country, Course, ConsultancyMembership,
     StudentProfile, ProcessStep, Payment, VideoTestimonial, StudentDocument,
     DEFAULT_CHECKLIST_TEMPLATE, _get_default_checklist,
     CounsellingNote, FollowUp, Task, Appointment, Application, ApplicationOffer,
@@ -34,7 +37,11 @@ from .serializers import (
     ApplicationDocumentRequirementSerializer
 )
 from . import cloudinary_service
-from .tenancy import get_active_consultancy_for_user, user_has_consultancy_access
+from .tenancy import (
+    get_active_consultancy_for_user,
+    get_active_membership_for_user,
+    user_has_consultancy_access,
+)
 from .cloudinary_service import (
     is_cloudinary_configured, upload_video_to_cloudinary, delete_video_from_cloudinary,
     upload_document_to_cloudinary, delete_document_from_cloudinary
@@ -64,6 +71,13 @@ def validate_password_strength(password):
     return None
 
 
+class LoginRateThrottle(ScopedRateThrottle):
+    scope = 'login'
+
+
+class PasswordResetRateThrottle(ScopedRateThrottle):
+    scope = 'password_reset'
+
 
 # ── Admin-only viewsets ────────────────────────────────────────────────────
 
@@ -73,19 +87,76 @@ CRM_LEAD_SOURCES = {'ai_assessment', 'whatsapp_inquiry', 'chatbot', 'crm_manual'
 def normalize_lead_phone(phone):
     return re.sub(r'\D', '', str(phone or ''))
 
+
+def _active_tenant_membership(request):
+    return get_active_membership_for_user(
+        request.user, request.headers.get('X-Consultancy-ID')
+    )
+
+
+def _has_tenant_role(request, *roles):
+    membership = _active_tenant_membership(request)
+    return bool(membership and membership.role in roles)
+
+
+def _staff_can_access_student(membership, student):
+    if not membership or membership.role != 'staff':
+        return False
+    return (
+        student.enrolled_by_id == membership.user_id
+        or (
+            student.lead_id is not None
+            and student.lead.assigned_to_id == membership.user_id
+        )
+    )
+
+
+def _staff_or_admin(request):
+    return _has_tenant_role(request, 'owner', 'admin', 'staff')
+
+
+def _scope_related_records(queryset, request):
+    """
+    Restrict CRM child records to the active tenant. Staff see only records
+    linked to leads assigned to them, students they enrolled, or work items
+    explicitly assigned to them. Missing tenant context fails closed.
+    """
+    membership = _active_tenant_membership(request)
+    if not membership:
+        return queryset.none()
+
+    tenant_filter = Q(lead__consultancy_id=membership.consultancy_id) | Q(
+        student__consultancy_id=membership.consultancy_id
+    )
+    if membership.role == 'staff':
+        staff_scope = (
+            Q(lead__assigned_to=request.user)
+            | Q(student__enrolled_by=request.user)
+        )
+        # Only include the direct assignee relation on models that define it.
+        try:
+            queryset.model._meta.get_field('assigned_to')
+        except Exception:
+            pass
+        else:
+            staff_scope |= Q(assigned_to=request.user)
+        tenant_filter &= staff_scope
+    elif membership.role not in ('owner', 'admin'):
+        return queryset.none()
+
+    return queryset.filter(tenant_filter).distinct()
+
+
 class LeadViewSet(viewsets.ModelViewSet):
     queryset = Lead.objects.all()
     permission_classes = [IsAuthenticated]
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (
-            request.user.is_superuser
-            or request.user.is_staff
-            or request.user.groups.filter(name='Staff').exists()
-        ):
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
             self.permission_denied(
-                request, message='Admin or Staff permissions required.'
+                request, message='Active consultancy membership required.'
             )
 
     def get_serializer_class(self):
@@ -100,8 +171,15 @@ class LeadViewSet(viewsets.ModelViewSet):
         if not consultancy:
             return Lead.objects.none()
         # For detail view, prefetch nested counselling collections to avoid N+1
+        membership = _active_tenant_membership(self.request)
+        if not membership:
+            return Lead.objects.none()
+        qs = Lead.objects.filter(consultancy=consultancy)
+        if membership.role == 'staff':
+            qs = qs.filter(assigned_to=self.request.user)
+        # For detail view, prefetch nested counselling collections to avoid N+1
         if self.action == 'retrieve':
-            qs = Lead.objects.filter(consultancy=consultancy).prefetch_related(
+            qs = qs.prefetch_related(
                 'activities__author',
                 'counselling_notes__author',
                 'follow_ups__assigned_to',
@@ -113,7 +191,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                 'questionnaire',
             ).select_related('assigned_to')
         else:
-            qs = Lead.objects.filter(consultancy=consultancy).select_related('assigned_to')
+            qs = qs.select_related('assigned_to')
 
         country = self.request.query_params.get('country', '').strip()
         course  = self.request.query_params.get('course', '').strip()
@@ -151,7 +229,7 @@ class LeadViewSet(viewsets.ModelViewSet):
         email = serializer.validated_data['email'].strip().lower()
         phone = normalize_lead_phone(serializer.validated_data['phone'])
 
-        if Lead.objects.filter(email__iexact=email).exists():
+        if Lead.objects.filter(consultancy=consultancy, email__iexact=email).exists():
             return Response(
                 {'error': 'Lead with this email/phone already exists.'},
                 status=status.HTTP_400_BAD_REQUEST
@@ -159,7 +237,9 @@ class LeadViewSet(viewsets.ModelViewSet):
 
         if phone and any(
             normalize_lead_phone(existing_phone) == phone
-            for existing_phone in Lead.objects.values_list('phone', flat=True)
+            for existing_phone in Lead.objects.filter(
+                consultancy=consultancy
+            ).values_list('phone', flat=True)
         ):
             return Response(
                 {'error': 'Lead with this email/phone already exists.'},
@@ -192,10 +272,22 @@ class LeadViewSet(viewsets.ModelViewSet):
                 except User.DoesNotExist:
                     return Response({'error': 'Assigned staff user not found.'}, status=status.HTTP_400_BAD_REQUEST)
 
-                if not request.user.is_superuser and assignee != request.user:
+                membership = _active_tenant_membership(request)
+                if not membership or membership.role not in ('owner', 'admin'):
                     return Response(
-                        {'error': 'Only Admins can assign or reassign leads to other staff members.'},
+                        {'error': 'Only consultancy owners or admins can assign leads.'},
                         status=status.HTTP_403_FORBIDDEN
+                    )
+                if not ConsultancyMembership.objects.filter(
+                    consultancy_id=membership.consultancy_id,
+                    user=assignee,
+                    role__in=('admin', 'staff'),
+                    is_active=True,
+                    consultancy__is_active=True,
+                ).exists():
+                    return Response(
+                        {'error': 'Assignee must be an active member of this consultancy.'},
+                        status=status.HTTP_400_BAD_REQUEST
                     )
 
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
@@ -235,7 +327,8 @@ class LeadViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
     def destroy(self, request, *args, **kwargs):
-        if not (request.user.is_superuser or request.user.has_perm('api.can_delete_lead')):
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin'):
             return Response(
                 {'error': 'Access denied. Only admins or authorized staff can delete leads.'},
                 status=status.HTTP_403_FORBIDDEN
@@ -244,8 +337,14 @@ class LeadViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='staff-users')
     def staff_users(self, request):
-        users = User.objects.filter(is_active=True).filter(
-            Q(is_staff=True) | Q(is_superuser=True) | Q(groups__name='Staff')
+        membership = _active_tenant_membership(request)
+        if not membership:
+            return Response({'error': 'Active consultancy membership required.'}, status=403)
+        users = User.objects.filter(
+            consultancy_memberships__consultancy_id=membership.consultancy_id,
+            consultancy_memberships__is_active=True,
+            consultancy_memberships__role='staff',
+            is_active=True,
         ).distinct().order_by('first_name', 'username')
         serializer = StaffUserSerializer(users, many=True)
         return Response(serializer.data)
@@ -407,11 +506,15 @@ class CounsellingNoteViewSet(viewsets.ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-            self.permission_denied(request, message='Admin or Staff permissions required.')
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
+            self.permission_denied(request, message='Active consultancy membership required.')
 
     def get_queryset(self):
-        qs = CounsellingNote.objects.select_related('lead', 'student', 'author').all()
+        qs = _scope_related_records(
+            CounsellingNote.objects.select_related('lead', 'student', 'author').all(),
+            self.request,
+        )
         lead_id = self.request.query_params.get('lead')
         student_id = self.request.query_params.get('student')
         if lead_id:
@@ -441,11 +544,15 @@ class FollowUpViewSet(viewsets.ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-            self.permission_denied(request, message='Admin or Staff permissions required.')
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
+            self.permission_denied(request, message='Active consultancy membership required.')
 
     def get_queryset(self):
-        qs = FollowUp.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all()
+        qs = _scope_related_records(
+            FollowUp.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all(),
+            self.request,
+        )
         lead_id = self.request.query_params.get('lead')
         student_id = self.request.query_params.get('student')
         status_param = self.request.query_params.get('status')
@@ -533,11 +640,15 @@ class TaskViewSet(viewsets.ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-            self.permission_denied(request, message='Admin or Staff permissions required.')
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
+            self.permission_denied(request, message='Active consultancy membership required.')
 
     def get_queryset(self):
-        qs = Task.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all()
+        qs = _scope_related_records(
+            Task.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all(),
+            self.request,
+        )
         lead_id = self.request.query_params.get('lead')
         student_id = self.request.query_params.get('student')
         status_param = self.request.query_params.get('status')
@@ -611,11 +722,15 @@ class AppointmentViewSet(viewsets.ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-            self.permission_denied(request, message='Admin or Staff permissions required.')
+        membership = _active_tenant_membership(request)
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
+            self.permission_denied(request, message='Active consultancy membership required.')
 
     def get_queryset(self):
-        qs = Appointment.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all()
+        qs = _scope_related_records(
+            Appointment.objects.select_related('lead', 'student', 'assigned_to', 'created_by').all(),
+            self.request,
+        )
         lead_id = self.request.query_params.get('lead')
         student_id = self.request.query_params.get('student')
         status_param = self.request.query_params.get('status')
@@ -708,10 +823,11 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@throttle_classes([LoginRateThrottle])
 def admin_login(request):
     """Returns a token for valid credentials and matching role."""
     username = request.data.get('username', '').strip()
-    password = request.data.get('password', '').strip()
+    password = request.data.get('password', '')
     role = request.data.get('role', '').strip().lower()
 
     if not username or not password or not role:
@@ -722,20 +838,57 @@ def admin_login(request):
     if not user or not user.is_active:
         return Response({'error': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
 
-    # Determine actual_role explicitly
-    if user.is_superuser:
-        actual_role = 'admin'
-    elif user.is_staff or user.groups.filter(name='Staff').exists():
+    # Tenant roles are authoritative only when backed by an active membership.
+    # Global Django flags and groups are deliberately not tenant-role sources.
+    requested_consultancy_id = request.headers.get('X-Consultancy-ID')
+    membership = get_active_membership_for_user(user, requested_consultancy_id)
+    student_profile = None
+
+    if membership and membership.role in ('owner', 'admin'):
+        actual_role = 'admin'  # Existing portal UI uses "admin" for both roles.
+        membership_role = membership.role
+        consultancy_id = membership.consultancy_id
+    elif membership and membership.role == 'staff':
         actual_role = 'staff'
-    elif user.groups.filter(name='Student').exists():
-        actual_role = 'student'
+        membership_role = membership.role
+        consultancy_id = membership.consultancy_id
     else:
-        return Response({'error': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
+        # Students are identities linked to exactly one StudentProfile, not
+        # consultancy membership roles.
+        if requested_consultancy_id not in (None, ''):
+            student_profile = StudentProfile.objects.select_related('consultancy').filter(
+                user=user,
+                consultancy_id=requested_consultancy_id,
+                consultancy__is_active=True,
+            ).first()
+        else:
+            student_profiles = list(
+                StudentProfile.objects.select_related('consultancy').filter(
+                    user=user,
+                    consultancy__is_active=True,
+                )[:2]
+            )
+            if len(student_profiles) > 1:
+                return Response(
+                    {'error': 'An active consultancy selection is required.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            student_profile = student_profiles[0] if student_profiles else None
+
+        if student_profile:
+            actual_role = 'student'
+            membership_role = None
+            consultancy_id = student_profile.consultancy_id
+        else:
+            return Response({'error': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
 
     if role != actual_role:
         return Response({'error': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
 
-    token, _ = Token.objects.get_or_create(user=user)
+    # Rotate the single DRF token on every successful login. This makes
+    # previously issued credentials unusable if they were copied or leaked.
+    Token.objects.filter(user=user).delete()
+    token = Token.objects.create(user=user)
     return Response({
         'token': token.key,
         'user_id': user.id,
@@ -743,13 +896,15 @@ def admin_login(request):
         'name': user.get_full_name() or user.username,
         'is_superuser': user.is_superuser,
         'role': actual_role,
+        'membership_role': membership_role,
+        'consultancy_id': consultancy_id,
     })
 
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def admin_logout(request):
-    request.user.auth_token.delete()
+    Token.objects.filter(user=request.user).delete()
     return Response({'message': 'Logged out.'})
 
 
@@ -844,23 +999,30 @@ def capture_lead(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def dashboard_stats(request):
-    total_leads = Lead.objects.count()
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
+
+    leads = Lead.objects.filter(consultancy_id=membership.consultancy_id)
+    if membership.role == 'staff':
+        leads = leads.filter(assigned_to=request.user)
+    total_leads = leads.count()
     status_breakdown = dict(
-        Lead.objects.values_list('status').annotate(count=Count('status'))
+        leads.values_list('status').annotate(count=Count('status'))
     )
-    # Distinct filter options for dropdowns
+    # Distinct filter options are tenant-scoped.
     countries = list(
-        Lead.objects.exclude(recommended_country='')
+        leads.exclude(recommended_country='')
         .values_list('recommended_country', flat=True)
         .distinct().order_by('recommended_country')
     )
     courses = list(
-        Lead.objects.exclude(course_interest='')
+        leads.exclude(course_interest='')
         .values_list('course_interest', flat=True)
         .distinct().order_by('course_interest')
     )
     recent_leads = LeadSerializer(
-        Lead.objects.order_by('-created_at')[:5], many=True
+        leads.order_by('-created_at')[:5], many=True
     ).data
     return Response({
         'total_leads': total_leads,
@@ -909,183 +1071,141 @@ def chat_counsellor(request):
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def manage_users(request):
-    """List all staff or create a new staff member. Admin only."""
-    if not request.user.is_superuser:
-        return Response({'error': 'Admin access required.'}, status=403)
+    """List or create staff within the selected consultancy tenant."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Consultancy admin permissions required.'}, status=403)
 
     if request.method == 'GET':
-        users = User.objects.filter(is_staff=True).order_by('-date_joined')
-        data = [{
-            'id':         u.id,
-            'username':   u.username,
-            'name':       u.get_full_name() or u.username,
-            'email':      u.email,
-            'role':       'admin' if u.is_superuser else 'staff',
-            'is_active':  u.is_active,
-            'date_joined': u.date_joined.strftime('%d %b %Y'),
-        } for u in users]
-        return Response(data)
+        memberships = ConsultancyMembership.objects.filter(
+            consultancy_id=membership.consultancy_id,
+            role__in=('admin', 'staff'),
+        ).select_related('user').order_by('-created_at')
+        return Response([{
+            'id': row.user_id,
+            'username': row.user.username,
+            'name': row.user.get_full_name() or row.user.username,
+            'email': row.user.email,
+            'role': row.role,
+            'is_active': row.is_active and row.user.is_active,
+            'date_joined': row.user.date_joined.strftime('%d %b %Y'),
+        } for row in memberships])
 
-    # POST — create new staff
-    username   = request.data.get('username', '').strip()
-    password   = request.data.get('password', '').strip()
+    username = request.data.get('username', '').strip()
+    password = request.data.get('password', '')
     first_name = request.data.get('first_name', '').strip()
-    last_name  = request.data.get('last_name', '').strip()
-    email      = request.data.get('email', '').strip()
-    role       = request.data.get('role', 'staff')  # 'staff' or 'admin'
+    last_name = request.data.get('last_name', '').strip()
+    email = request.data.get('email', '').strip()
+    role = request.data.get('role', 'staff').strip().lower()
 
+    if role not in ('staff', 'admin'):
+        return Response({'error': 'Role must be staff or admin.'}, status=400)
+    if role == 'admin' and membership.role != 'owner':
+        return Response({'error': 'Only the consultancy owner can assign admin role.'}, status=403)
     if not username or not password:
         return Response({'error': 'Username and password are required.'}, status=400)
     if User.objects.filter(username=username).exists():
         return Response({'error': 'Username already exists.'}, status=400)
-    
     pwd_error = validate_password_strength(password)
     if pwd_error:
         return Response({'error': pwd_error}, status=400)
 
-    user = User.objects.create_user(
-        username=username, password=password,
-        email=email, first_name=first_name, last_name=last_name,
-        is_staff=True, is_superuser=(role == 'admin'), is_active=True,
-    )
-    if role == 'staff':
-        staff_group, _ = Group.objects.get_or_create(name='Staff')
-        user.groups.add(staff_group)
+    from django.db import transaction
+    with transaction.atomic():
+        user = User.objects.create_user(
+            username=username, password=password, email=email,
+            first_name=first_name, last_name=last_name,
+            is_staff=False, is_superuser=False, is_active=True,
+        )
+        ConsultancyMembership.objects.create(
+            consultancy_id=membership.consultancy_id,
+            user=user,
+            role=role,
+            is_active=True,
+        )
+
     return Response({
         'id': user.id, 'username': user.username,
         'name': user.get_full_name() or user.username,
         'role': role, 'is_active': True,
-        'message': f'Staff member "{username}" created successfully.'
+        'message': f'Staff member "{username}" created successfully.',
     }, status=201)
 
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def create_staff(request):
-    """Create a new staff member account. Admin-only (is_superuser check)."""
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Admin access required. Staff members cannot create staff accounts.'},
-            status=status.HTTP_403_FORBIDDEN
-        )
-
-    full_name = request.data.get('full_name') or request.data.get('name', '')
-    full_name = str(full_name).strip()
-    username = request.data.get('username', '').strip()
-    email = request.data.get('email', '').strip()
-    phone = request.data.get('phone', '').strip()
-    password = request.data.get('password', '').strip()
-
-    if not full_name or not username or not password:
-        return Response({'error': 'Full name, username, and password are required.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    if User.objects.filter(username=username).exists():
-        return Response({'error': 'Username already exists.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    pwd_error = validate_password_strength(password)
-    if pwd_error:
-        return Response({'error': pwd_error}, status=status.HTTP_400_BAD_REQUEST)
-
+    """Compatibility endpoint; creates a staff membership in the active tenant."""
+    data = request.data.copy()
+    full_name = str(data.get('full_name') or data.get('name') or '').strip()
     name_parts = full_name.split(maxsplit=1)
-    first_name = name_parts[0] if name_parts else ''
-    last_name = name_parts[1] if len(name_parts) > 1 else ''
-
-    user = User.objects.create_user(
-        username=username,
-        email=email,
-        password=password,
-        first_name=first_name,
-        last_name=last_name,
-        is_staff=True,
-        is_superuser=False,
-        is_active=True
-    )
-
-    staff_group, _ = Group.objects.get_or_create(name='Staff')
-    user.groups.add(staff_group)
-
-    return Response({
-        'id': user.id,
-        'username': user.username,
-        'name': user.get_full_name() or user.username,
-        'full_name': user.get_full_name() or user.username,
-        'email': user.email,
-        'phone': phone,
-        'role': 'staff',
-        'is_active': True,
-        'message': f'Staff member "{username}" created successfully.'
-    }, status=status.HTTP_201_CREATED)
-
+    data['first_name'] = name_parts[0] if name_parts else ''
+    data['last_name'] = name_parts[1] if len(name_parts) > 1 else ''
+    data['role'] = 'staff'
+    request._full_data = data
+    return manage_users(request)
 
 
 @api_view(['GET', 'PATCH', 'DELETE'])
 @permission_classes([IsAuthenticated])
 def manage_user_detail(request, user_id):
-    """Get, update, or deactivate a staff member. Admin only."""
-    if not request.user.is_superuser:
-        return Response({'error': 'Admin access required.'}, status=403)
+    """Read, update, or deactivate a user's membership in the active tenant."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Consultancy admin permissions required.'}, status=403)
 
     try:
-        user = User.objects.get(id=user_id, is_staff=True)
-    except User.DoesNotExist:
+        target_membership = ConsultancyMembership.objects.select_related('user').get(
+            user_id=user_id,
+            consultancy_id=membership.consultancy_id,
+            role__in=('admin', 'staff'),
+        )
+    except ConsultancyMembership.DoesNotExist:
         return Response({'error': 'User not found.'}, status=404)
 
-    # Prevent admin from deactivating themselves
-    if user.id == request.user.id:
-        return Response({'error': 'You cannot modify your own account.'}, status=400)
+    if target_membership.user_id == request.user.id:
+        return Response({'error': 'You cannot modify your own membership.'}, status=400)
+    if membership.role == 'admin' and target_membership.role == 'admin':
+        return Response({'error': 'Admins cannot modify another admin or owner.'}, status=403)
 
+    target = target_membership.user
     if request.method == 'GET':
         return Response({
-            'id': user.id, 'username': user.username,
-            'name': user.get_full_name(), 'email': user.email,
-            'role': 'admin' if user.is_superuser else 'staff',
-            'is_active': user.is_active,
-            'date_joined': user.date_joined.strftime('%d %b %Y'),
+            'id': target.id, 'username': target.username,
+            'name': target.get_full_name(), 'email': target.email,
+            'role': target_membership.role,
+            'is_active': target_membership.is_active and target.is_active,
+            'date_joined': target.date_joined.strftime('%d %b %Y'),
         })
 
     if request.method == 'PATCH':
-        # Update fields — password changes are intentionally NOT handled here.
-        # Use POST /api/auth/staff/<id>/reset-password/ instead (Admin-only,
-        # full strength validation, token invalidation). This keeps a single
-        # auditable path for all password changes.
         if 'password' in request.data:
-            return Response(
-                {'error': 'Password changes are not allowed via this endpoint. '
-                          'Use POST /api/auth/staff/<id>/reset-password/ instead.'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        if 'is_active' in request.data:
-            user.is_active = request.data['is_active']
+            return Response({'error': 'Use the dedicated password reset endpoint.'}, status=400)
         if 'role' in request.data:
-            user.is_superuser = request.data['role'] == 'admin'
-            if request.data['role'] == 'staff':
-                staff_group, _ = Group.objects.get_or_create(name='Staff')
-                user.groups.add(staff_group)
+            new_role = str(request.data['role']).lower()
+            if new_role not in ('staff', 'admin'):
+                return Response({'error': 'Role must be staff or admin.'}, status=400)
+            if new_role == 'admin' and membership.role != 'owner':
+                return Response({'error': 'Only the consultancy owner can assign admin role.'}, status=403)
+            target_membership.role = new_role
+        if 'is_active' in request.data:
+            target_membership.is_active = bool(request.data['is_active'])
         if 'email' in request.data:
-            user.email = request.data['email']
+            target.email = request.data['email']
         if 'first_name' in request.data:
-            user.first_name = request.data['first_name']
+            target.first_name = request.data['first_name']
         if 'last_name' in request.data:
-            user.last_name = request.data['last_name']
-        user.save()
-
-        # Revoke token if deactivated
-        if not user.is_active:
-            Token.objects.filter(user=user).delete()
-
+            target.last_name = request.data['last_name']
+        target.save(update_fields=['email', 'first_name', 'last_name'])
+        target_membership.save(update_fields=['role', 'is_active'])
         return Response({
-            'id': user.id, 'username': user.username,
-            'is_active': user.is_active,
-            'role': 'admin' if user.is_superuser else 'staff',
-            'message': 'Updated successfully.'
+            'id': target.id, 'is_active': target_membership.is_active,
+            'role': target_membership.role, 'message': 'Updated successfully.',
         })
 
-    if request.method == 'DELETE':
-        # Soft delete — just deactivate, never hard delete
-        user.is_active = False
-        user.save()
-        Token.objects.filter(user=user).delete()
-        return Response({'message': f'"{user.username}" has been deactivated.'})
+    target_membership.is_active = False
+    target_membership.save(update_fields=['is_active'])
+    return Response({'message': f'"{target.username}" has been deactivated in this consultancy.'})
 
 
 # ── Student Enrollment & Process Tracking Views ────────────────────────────
@@ -1136,12 +1256,11 @@ def enroll_student(request):
     Generates a secure password and returns it ONCE in response.
     Never stores or logs password in plaintext.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
+    consultancy = membership.consultancy
     if not consultancy:
         return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
 
@@ -1184,16 +1303,18 @@ def manage_students(request):
         page                — 1-based page number (default 1)
         page_size           — results per page (default 20, max 100)
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
+    consultancy = membership.consultancy
     if not consultancy:
         return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
 
-    qs = StudentProfile.objects.filter(consultancy=consultancy).prefetch_related(
+    qs = StudentProfile.objects.filter(consultancy=consultancy)
+    if membership.role == 'staff':
+        qs = qs.filter(Q(enrolled_by=request.user) | Q(lead__assigned_to=request.user))
+    qs = qs.prefetch_related(
         'process_steps__payments', 'documents', 'counselling_notes',
         'follow_ups', 'tasks', 'appointments',
         'applications__course', 'applications__country__workflows__steps',
@@ -1262,17 +1383,16 @@ def manage_student_detail(request, pk):
     Immutable fields (student_id, user, enrollment_date, enrolled_by) are
     intentionally excluded from the update serializer.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
-
+    consultancy = membership.consultancy
+    students = StudentProfile.objects.filter(consultancy=consultancy)
+    if membership.role == 'staff':
+        students = students.filter(Q(enrolled_by=request.user) | Q(lead__assigned_to=request.user))
     try:
-        student = StudentProfile.objects.filter(consultancy=consultancy).select_related(
+        student = students.select_related(
             'user', 'enrolled_by', 'lead'
         ).prefetch_related(
             'counselling_notes', 'follow_ups', 'tasks', 'appointments',
@@ -1298,8 +1418,8 @@ def manage_student_detail(request, pk):
 
     if request.method == 'DELETE':
         # DELETE IS ADMIN ONLY (least-privilege rule)
-        if not request.user.is_superuser:
-            return Response({'error': 'Delete action requires Admin permissions.'}, status=status.HTTP_403_FORBIDDEN)
+        if membership.role not in ('owner', 'admin'):
+            return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
         user = student.user
         student.delete()
@@ -1340,11 +1460,8 @@ def convert_lead_to_student(request, lead_id):
     """
     from django.db import IntegrityError, transaction
 
-    is_staff_or_admin = (
-        request.user.is_superuser
-        or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    )
+    membership = _active_tenant_membership(request)
+    is_staff_or_admin = bool(membership and membership.role in ('owner', 'admin', 'staff'))
     if not is_staff_or_admin:
         return Response(
             {'error': 'Admin or Staff permissions required.'},
@@ -1397,8 +1514,10 @@ def convert_lead_to_student(request, lead_id):
             if not serializer.is_valid():
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+            if membership.role == 'staff' and lead.assigned_to_id != request.user.id:
+                return Response({'error': 'You may only convert leads assigned to you.'}, status=403)
             user, profile, generated_password = _create_student_enrollment(
-                serializer.validated_data, request.user, lead=lead
+                serializer.validated_data, request.user, lead=lead, consultancy=consultancy
             )
             lead.status = 'converted'
             lead.save(update_fields=['status', 'updated_at'])
@@ -1438,16 +1557,14 @@ def convert_lead_to_student(request, lead_id):
 @permission_classes([IsAuthenticated])
 def add_process_step(request, student_id):
     """Add custom process step to a student. Admin + Staff."""
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
+    consultancy = membership.consultancy
     try:
-        student = StudentProfile.objects.get(pk=student_id, consultancy=consultancy)
+        student = StudentProfile.objects.select_related('lead').get(pk=student_id, consultancy=consultancy)
+        if membership.role == 'staff' and not _staff_can_access_student(membership, student):
+            return Response({'error': 'You may only modify process steps for assigned students.'}, status=403)
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1481,25 +1598,23 @@ def manage_process_step_detail(request, step_id):
     Update step (Admin + Staff) or Delete step (Admin ONLY).
     Triggers WhatsApp completion notification when status changes to 'completed'.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
+    consultancy = membership.consultancy
     try:
-        step = ProcessStep.objects.select_related('student').get(
+        step = ProcessStep.objects.select_related('student', 'student__lead').get(
             pk=step_id, student__consultancy=consultancy
         )
+        if membership.role == 'staff' and not _staff_can_access_student(membership, step.student):
+            return Response({'error': 'You may only modify process steps for assigned students.'}, status=403)
     except ProcessStep.DoesNotExist:
         return Response({'error': 'Process step not found.'}, status=404)
 
     if request.method == 'DELETE':
         # DELETE IS ADMIN ONLY
-        if not request.user.is_superuser:
-            return Response({'error': 'Delete action requires Admin permissions.'}, status=status.HTTP_403_FORBIDDEN)
+        if not _has_tenant_role(request, 'owner', 'admin'):
+            return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
         step.delete()
         return Response({'message': 'Process step deleted successfully.'})
@@ -1558,18 +1673,16 @@ def manage_process_step_detail(request, step_id):
 @permission_classes([IsAuthenticated])
 def add_step_payment(request, step_id):
     """Record a partial or full payment against a process step. Admin + Staff."""
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
+    consultancy = membership.consultancy
     try:
-        step = ProcessStep.objects.select_related('student').get(
+        step = ProcessStep.objects.select_related('student', 'student__lead').get(
             pk=step_id, student__consultancy=consultancy
         )
+        if membership.role == 'staff' and not _staff_can_access_student(membership, step.student):
+            return Response({'error': 'You may only record payments for assigned students.'}, status=403)
     except ProcessStep.DoesNotExist:
         return Response({'error': 'Process step not found.'}, status=404)
 
@@ -1597,7 +1710,9 @@ def student_portal_me(request):
     Returns student profile, ordered checklist steps, and total payment summary.
     """
     try:
-        profile = StudentProfile.objects.prefetch_related(
+        profile = StudentProfile.objects.filter(
+            user=request.user, consultancy__is_active=True
+        ).prefetch_related(
             'applications__course',
             'applications__country__workflows__steps',
             'applications__workflow_progress__workflow_step__workflow',
@@ -1629,8 +1744,8 @@ def manage_video_testimonials(request):
     """
     List all video testimonials (published + drafts). Accessible to Admin + Staff.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    if not _staff_or_admin(request):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     videos = VideoTestimonial.objects.all()
     serializer = VideoTestimonialSerializer(videos, many=True)
@@ -1645,8 +1760,8 @@ def upload_video_testimonial(request):
     Validates file format (MP4, MOV, WEBM, AVI, MKV) and max file size (100MB).
     Gracefully returns error if Cloudinary is not configured in backend/.env.
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    if not _staff_or_admin(request):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     video_file = request.FILES.get('file') or request.FILES.get('video')
     if not video_file:
@@ -1707,8 +1822,8 @@ def manage_video_testimonial_detail(request, pk):
     PATCH: Toggle is_published or update details (Admin + Staff).
     DELETE: Delete record AND remove file from Cloudinary (Admin ONLY - 403 for Staff).
     """
-    if not (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists()):
-        return Response({'error': 'Admin or Staff permissions required.'}, status=status.HTTP_403_FORBIDDEN)
+    if not _staff_or_admin(request):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     try:
         testimonial = VideoTestimonial.objects.get(pk=pk)
@@ -1727,8 +1842,8 @@ def manage_video_testimonial_detail(request, pk):
 
     if request.method == 'DELETE':
         # DELETE ACTION IS ADMIN ONLY (least-privilege enforcement)
-        if not request.user.is_superuser:
-            return Response({'error': 'Delete action requires Admin permissions.'}, status=status.HTTP_403_FORBIDDEN)
+        if not _has_tenant_role(request, 'owner', 'admin'):
+            return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
         # Delete asset from Cloudinary
         delete_video_from_cloudinary(testimonial.public_id)
@@ -1756,14 +1871,18 @@ def upload_student_document(request):
     target_student_id = request.data.get('student_id', None)
 
     # Resolve target student profile
-    is_staff_or_admin = (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists())
-    is_student_user = StudentProfile.objects.filter(user=request.user).exists()
+    membership = _active_tenant_membership(request)
+    is_staff_or_admin = bool(membership and membership.role in ('owner', 'admin', 'staff'))
+    student_profile = StudentProfile.objects.filter(
+        user=request.user, consultancy__is_active=True
+    ).first()
+    is_student_user = student_profile is not None
 
     if not (is_staff_or_admin or is_student_user):
         return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
     if is_student_user and not is_staff_or_admin:
-        student = request.user.student_profile
+        student = student_profile
         # If student_id passed, verify it matches
         if target_student_id:
             if str(student.id) != str(target_student_id) and str(student.student_id) != str(target_student_id):
@@ -1772,16 +1891,15 @@ def upload_student_document(request):
         # Staff/Admin uploading
         if not target_student_id:
             return Response({'error': 'student_id is required for staff document upload.'}, status=status.HTTP_400_BAD_REQUEST)
-        consultancy = get_active_consultancy_for_user(
-            request.user, request.headers.get('X-Consultancy-ID')
-        )
-        if not consultancy:
-            return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+        if not membership:
+            return Response({'error': 'An active consultancy membership is required.'}, status=403)
         try:
             if str(target_student_id).isdigit():
-                student = StudentProfile.objects.get(pk=target_student_id, consultancy=consultancy)
+                student = StudentProfile.objects.select_related('lead').get(pk=target_student_id, consultancy_id=membership.consultancy_id)
             else:
-                student = StudentProfile.objects.get(student_id=target_student_id, consultancy=consultancy)
+                student = StudentProfile.objects.select_related('lead').get(student_id=target_student_id, consultancy_id=membership.consultancy_id)
+            if membership.role == 'staff' and not _staff_can_access_student(membership, student):
+                return Response({'error': 'You may only upload documents for assigned students.'}, status=403)
         except StudentProfile.DoesNotExist:
             return Response({'error': 'Student profile not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1878,29 +1996,35 @@ def list_student_documents(request, student_id=None):
     List student documents.
     Students see only their own documents. Staff/Admin see student's or all documents.
     """
-    is_staff_or_admin = (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists())
-    is_student_user = StudentProfile.objects.filter(user=request.user).exists()
+    membership = _active_tenant_membership(request)
+    is_staff_or_admin = bool(membership and membership.role in ('owner', 'admin', 'staff'))
+    student_profile = StudentProfile.objects.filter(
+        user=request.user, consultancy__is_active=True
+    ).first()
+    is_student_user = student_profile is not None
 
     if is_student_user and not is_staff_or_admin:
-        docs = request.user.student_profile.documents.all()
+        docs = student_profile.documents.all()
     elif is_staff_or_admin:
-        consultancy = get_active_consultancy_for_user(
-            request.user, request.headers.get('X-Consultancy-ID')
-        )
-        if not consultancy:
-            return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
         target_id = student_id or request.query_params.get('student_id')
         if target_id:
             try:
                 if str(target_id).isdigit():
-                    student = StudentProfile.objects.get(pk=target_id, consultancy=consultancy)
+                    student = StudentProfile.objects.select_related('lead').get(pk=target_id, consultancy_id=membership.consultancy_id)
                 else:
-                    student = StudentProfile.objects.get(student_id=target_id, consultancy=consultancy)
+                    student = StudentProfile.objects.select_related('lead').get(student_id=target_id, consultancy_id=membership.consultancy_id)
+                if membership.role == 'staff' and not _staff_can_access_student(membership, student):
+                    return Response({'error': 'You may only access documents for assigned students.'}, status=403)
                 docs = student.documents.all()
             except StudentProfile.DoesNotExist:
                 return Response({'error': 'Student profile not found.'}, status=status.HTTP_404_NOT_FOUND)
         else:
-            docs = StudentDocument.objects.filter(student__consultancy=consultancy)
+            docs = StudentDocument.objects.filter(student__consultancy_id=membership.consultancy_id)
+            if membership.role == 'staff':
+                docs = docs.filter(
+                    Q(student__enrolled_by=request.user)
+                    | Q(student__lead__assigned_to=request.user)
+                )
     else:
         return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
@@ -1916,19 +2040,15 @@ def verify_student_document(request, pk):
     """
     from django.utils import timezone
 
-    is_staff_or_admin = (request.user.is_superuser or request.user.is_staff or request.user.groups.filter(name='Staff').exists())
-    if not is_staff_or_admin:
-        return Response({'error': 'Staff or Admin permissions required to verify documents.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
     try:
-        doc = StudentDocument.objects.select_related('student').get(
-            pk=pk, student__consultancy=consultancy
+        doc = StudentDocument.objects.select_related('student', 'student__lead').get(
+            pk=pk, student__consultancy_id=membership.consultancy_id
         )
+        if membership.role == 'staff' and not _staff_can_access_student(membership, doc.student):
+            return Response({'error': 'You may only verify documents for assigned students.'}, status=403)
     except StudentDocument.DoesNotExist:
         return Response({'error': 'Student document record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1956,17 +2076,12 @@ def delete_student_document(request, pk):
     Delete a student document. Admin ONLY (Staff receive 403).
     Removes database record AND deletes Cloudinary asset.
     """
-    if not request.user.is_superuser:
-        return Response({'error': 'Delete action requires Admin permissions.'}, status=status.HTTP_403_FORBIDDEN)
-
-    consultancy = get_active_consultancy_for_user(
-        request.user, request.headers.get('X-Consultancy-ID')
-    )
-    if not consultancy:
-        return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Consultancy admin permissions required.'}, status=403)
     try:
         doc = StudentDocument.objects.select_related('student').get(
-            pk=pk, student__consultancy=consultancy
+            pk=pk, student__consultancy_id=membership.consultancy_id
         )
     except StudentDocument.DoesNotExist:
         return Response({'error': 'Student document record not found.'}, status=status.HTTP_404_NOT_FOUND)
@@ -1985,6 +2100,7 @@ def delete_student_document(request, pk):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@throttle_classes([PasswordResetRateThrottle])
 def request_password_reset(request):
     """
     Step 1 of password reset.
@@ -2147,8 +2263,8 @@ def confirm_password_reset(request):
 
     uidb64 = request.data.get('uidb64', '').strip()
     token = request.data.get('token', '').strip()
-    new_password = request.data.get('new_password', '').strip()
-    confirm_password = request.data.get('confirm_password', '').strip()
+    new_password = request.data.get('new_password', '')
+    confirm_password = request.data.get('confirm_password', '')
 
     # 1. Required fields
     if not all([uidb64, token, new_password, confirm_password]):
@@ -2207,105 +2323,64 @@ def confirm_password_reset(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def reset_student_password(request, student_id):
-    """
-    Admin or authorized Staff resets a student's password directly.
-    No email/SMTP — caller sets the password and communicates it to the student.
-
-    Permission rules:
-      - Admin (is_superuser): can reset any student's password.
-      - Staff: can reset ONLY students they personally enrolled
-               (StudentProfile.enrolled_by == request.user).
-      - Everyone else: 403.
-
-    Password policy: same full validate_password_strength() used at enrollment
-    (min 8 chars, letter+digit mix, weak-pattern blacklist). Never returned in
-    response. Stored as PBKDF2 hash via set_password().
-    Existing DRF auth token for that student is invalidated on success.
-    """
-    is_staff_or_admin = (
-        request.user.is_superuser
-        or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    )
-    if not is_staff_or_admin:
-        return Response(
-            {'error': 'Admin or Staff permissions required.'},
-            status=status.HTTP_403_FORBIDDEN
-        )
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     try:
-        student = StudentProfile.objects.select_related('user', 'enrolled_by').get(pk=student_id)
+        student = StudentProfile.objects.select_related('user', 'enrolled_by', 'lead').get(
+            pk=student_id, consultancy_id=membership.consultancy_id,
+            consultancy__is_active=True,
+        )
     except StudentProfile.DoesNotExist:
-        return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({'error': 'Student record not found.'}, status=404)
 
-    # Staff can only reset passwords for students they enrolled
-    if not request.user.is_superuser:
-        if student.enrolled_by_id != request.user.id:
-            return Response(
-                {'error': 'You can only reset passwords for students you personally enrolled.'},
-                status=status.HTTP_403_FORBIDDEN
-            )
+    if membership.role == 'staff' and not _staff_can_access_student(membership, student):
+        return Response({'error': 'You may only reset passwords for assigned students.'}, status=403)
 
-    new_password = request.data.get('new_password', '').strip()
+    new_password = request.data.get('new_password', '')
     if not new_password:
-        return Response({'error': 'new_password is required.'}, status=status.HTTP_400_BAD_REQUEST)
-
+        return Response({'error': 'new_password is required.'}, status=400)
     pwd_error = validate_password_strength(new_password)
     if pwd_error:
-        return Response({'error': pwd_error}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'error': pwd_error}, status=400)
 
-    # Set password — Django hashes with PBKDF2, never stored/returned in plaintext
     student.user.set_password(new_password)
-    student.user.save()
-
-    # Invalidate existing DRF token → student must re-login with new password
+    student.user.save(update_fields=['password'])
     Token.objects.filter(user=student.user).delete()
-
-    return Response(
-        {'message': f"Password for student '{student.full_name}' has been reset successfully."},
-        status=status.HTTP_200_OK
-    )
+    return Response({'message': 'Student password reset successfully.'}, status=200)
 
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def reset_staff_password(request, user_id):
-    """
-    Admin-only endpoint to reset any staff member's password.
-    Staff cannot use this endpoint — 403 for non-superusers.
-
-    Same full password policy as account creation.
-    Existing DRF auth token invalidated on success.
-    """
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Admin access required. Staff cannot reset other staff passwords.'},
-            status=status.HTTP_403_FORBIDDEN
-        )
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Consultancy admin permissions required.'}, status=403)
 
     try:
-        target = User.objects.get(id=user_id, is_staff=True)
-    except User.DoesNotExist:
-        return Response({'error': 'Staff member not found.'}, status=status.HTTP_404_NOT_FOUND)
+        target_membership = ConsultancyMembership.objects.select_related('user').get(
+            user_id=user_id,
+            consultancy_id=membership.consultancy_id,
+            role__in=('admin', 'staff'),
+            is_active=True,
+        )
+    except ConsultancyMembership.DoesNotExist:
+        return Response({'error': 'Staff member not found.'}, status=404)
+    if membership.role == 'admin' and target_membership.role != 'staff':
+        return Response({'error': 'Admins may reset passwords for staff only.'}, status=403)
 
-    new_password = request.data.get('new_password', '').strip()
+    new_password = request.data.get('new_password', '')
     if not new_password:
-        return Response({'error': 'new_password is required.'}, status=status.HTTP_400_BAD_REQUEST)
-
+        return Response({'error': 'new_password is required.'}, status=400)
     pwd_error = validate_password_strength(new_password)
     if pwd_error:
-        return Response({'error': pwd_error}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'error': pwd_error}, status=400)
 
-    target.set_password(new_password)
-    target.save()
-
-    # Invalidate token → forces re-login
-    Token.objects.filter(user=target).delete()
-
-    return Response(
-        {'message': f"Password for '{target.username}' has been reset successfully."},
-        status=status.HTTP_200_OK
-    )
+    target_membership.user.set_password(new_password)
+    target_membership.user.save(update_fields=['password'])
+    Token.objects.filter(user=target_membership.user).delete()
+    return Response({'message': 'Staff password reset successfully.'}, status=200)
 
 
 # ── Application Management API (Phase 2.1) ──────────────────────────────────
@@ -2317,30 +2392,26 @@ def manage_student_applications(request, student_id):
     GET  /api/students/{student_id}/applications/ — List applications for a student.
     POST /api/students/{student_id}/applications/ — Create a new application for a student.
     """
-    is_staff_or_admin = (
-        request.user.is_superuser or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    )
+    membership = _active_tenant_membership(request)
+    is_staff_or_admin = bool(membership and membership.role in ('owner', 'admin', 'staff'))
     if is_staff_or_admin:
-        consultancy = get_active_consultancy_for_user(
-            request.user, request.headers.get('X-Consultancy-ID')
-        )
-        if not consultancy:
-            return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+        consultancy = membership.consultancy
         student_qs = StudentProfile.objects.filter(consultancy=consultancy)
+        if membership.role == 'staff':
+            student_qs = student_qs.filter(
+                Q(enrolled_by=request.user) | Q(lead__assigned_to=request.user)
+            )
     else:
-        student_qs = StudentProfile.objects.filter(user=request.user)
+        student_qs = StudentProfile.objects.filter(
+            user=request.user, consultancy__is_active=True
+        )
 
     try:
         student = student_qs.get(pk=student_id)
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student profile not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
     is_own_student = hasattr(request.user, 'student_profile') and request.user.student_profile.id == student.id
 
     if not (is_staff_or_admin or is_own_student):
@@ -2456,11 +2527,7 @@ def manage_application_detail(request, pk):
     except Application.DoesNotExist:
         return Response({'error': 'Application not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
     is_own_student = hasattr(request.user, 'student_profile') and request.user.student_profile.id == app.student.id
 
     if not _can_access_application(request, app):
@@ -2517,23 +2584,36 @@ def manage_application_detail(request, pk):
         if not is_staff_or_admin:
             return Response({'error': 'Students are not authorized to delete applications.'}, status=status.HTTP_403_FORBIDDEN)
 
-        if not request.user.is_superuser:
-            return Response({'error': 'Admin permissions required to delete applications.'}, status=status.HTTP_403_FORBIDDEN)
+        if not _has_tenant_role(request, 'owner', 'admin'):
+            return Response({'error': 'Consultancy admin permissions required to delete applications.'}, status=403)
 
         app.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 def _can_access_application(request, application):
-    if (
-        request.user.is_superuser
-        or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    ):
-        return user_has_consultancy_access(request.user, application.student.consultancy)
+    membership = _active_tenant_membership(request)
+    if membership:
+        if membership.consultancy_id != application.student.consultancy_id:
+            return False
+        if membership.role in ('owner', 'admin'):
+            return True
+        if membership.role == 'staff':
+            return (
+                application.student.enrolled_by_id == request.user.id
+                or (
+                    application.student.lead_id is not None
+                    and application.student.lead.assigned_to_id == request.user.id
+                )
+            )
+        return False
+
+    # Student self-service is always tied to the authenticated user's own
+    # profile; a platform staff/superuser flag never grants tenant access.
     return StudentProfile.objects.filter(
         pk=application.student_id,
         user=request.user,
+        consultancy__is_active=True,
     ).exists()
 
 
@@ -2551,11 +2631,8 @@ def application_timeline(request, pk):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    is_staff_or_admin = (
-        request.user.is_superuser
-        or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    )
+    # Tenant membership is the sole authority for staff timeline writes.
+    is_staff_or_admin = _staff_or_admin(request)
     if request.method == 'GET':
         events = ApplicationTimelineEvent.objects.filter(
             application=application,
@@ -2598,11 +2675,7 @@ def manage_application_offers(request, pk):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
 
     if request.method == 'GET':
         offers = application.offers.select_related('offer_document', 'application__student').all()
@@ -2639,11 +2712,7 @@ def manage_application_offer_detail(request, pk, offer_id):
     except ApplicationOffer.DoesNotExist:
         return Response({'error': 'Offer not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
 
     if request.method == 'GET':
         return Response(ApplicationOfferSerializer(offer, context={'request': request}).data)
@@ -2677,11 +2746,7 @@ def manage_offer_detail_by_id(request, offer_id):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
 
     if request.method == 'GET':
         return Response(ApplicationOfferSerializer(offer, context={'request': request}).data)
@@ -2816,11 +2881,7 @@ def complete_application_workflow_step(request, pk, step_id):
     except Application.DoesNotExist:
         return Response({'error': 'Application not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    is_staff_or_admin = (
-        request.user.is_superuser or
-        request.user.is_staff or
-        request.user.groups.filter(name='Staff').exists()
-    )
+    is_staff_or_admin = _staff_or_admin(request)
     is_own_student = (
         hasattr(request.user, 'student_profile')
         and request.user.student_profile.id == app.student_id

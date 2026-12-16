@@ -27,6 +27,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
 from api.models import Lead, LeadActivity
+from test_tenancy_helpers import attach_test_membership
 from api.whatsapp_service import (
     WHATSAPP_MAX_MESSAGE_LENGTH,
     normalize_phone_e164,
@@ -93,6 +94,8 @@ class _BaseCRMTest(TestCase):
         )
         staff_group, _ = Group.objects.get_or_create(name="Staff")
         self.staff.groups.add(staff_group)
+        attach_test_membership(self.admin, role='admin')
+        attach_test_membership(self.staff, role='staff')
         Token.objects.get_or_create(user=self.staff)
 
         # Student (should be denied)
@@ -110,6 +113,7 @@ class _BaseCRMTest(TestCase):
             email="sujita@test.com",
             phone="9801234567",
             status="new",
+            assigned_to=self.staff,
         )
 
         # Convenience clients
