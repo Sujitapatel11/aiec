@@ -1,4 +1,5 @@
 import secrets
+from urllib.parse import urlsplit
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
@@ -160,7 +161,35 @@ def manage_consultancy_website(request):
 @permission_classes([AllowAny])
 def public_consultancy_website(request):
     """Only resolve from the actual Host header; query parameters cannot select tenants."""
-    host = request.get_host().split(':', 1)[0].strip('.').lower()
+    # The SPA is commonly hosted on a tenant domain while the API is hosted
+    # centrally. In that case resolve from the browser's Origin, not the API
+    # server's Host. For same-origin deployments, fall back to Host.
+    origin = request.headers.get('Origin', '')
+    host = ''
+    if origin:
+        try:
+            parsed = urlsplit(origin)
+            origin_port = parsed.port
+            if (
+                parsed.scheme in ('http', 'https')
+                and parsed.hostname
+                and not parsed.username
+                and not parsed.password
+                and parsed.path in ('', '/')
+                and not parsed.query
+                and not parsed.fragment
+                and (not origin_port or origin_port in (80, 443))
+            ):
+                host = parsed.hostname.lower().rstrip('.')
+        except ValueError:
+            host = ''
+    else:
+        try:
+            host = request.get_host().split(':', 1)[0].strip('.').lower()
+        except Exception:
+            host = ''
+    if not host:
+        return Response({'error': 'A valid tenant website origin is required.'}, status=400)
     try:
         domain = ConsultancyDomain.objects.select_related('consultancy', 'consultancy__website').get(
             domain=host, is_verified=True, is_primary=True, consultancy__is_active=True
