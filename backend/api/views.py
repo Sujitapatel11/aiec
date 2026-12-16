@@ -1499,6 +1499,14 @@ def export_student_data(request, pk):
             )
         return Response({'error': 'Export exceeds the supported application limit.'}, status=413)
 
+    def safe_csv_value(value):
+        if value is None:
+            return ''
+        text_value = str(value)
+        if text_value.lstrip().startswith(('=', '+', '-', '@', '\\t', '\\r')):
+            return "'" + text_value
+        return text_value
+
     output = io.StringIO(newline='')
     writer = csv.writer(output)
     writer.writerow([
@@ -1512,17 +1520,20 @@ def export_student_data(request, pk):
         'intake', 'applied_date', 'deadline',
     ))
     base = [
-        student.student_id or '', student.full_name, student.user.email,
-        student.phone, student.destination_country, student.enrollment_date.isoformat(),
-        student.status,
+        safe_csv_value(student.student_id), safe_csv_value(student.full_name),
+        safe_csv_value(student.user.email), safe_csv_value(student.phone),
+        safe_csv_value(student.destination_country), student.enrollment_date.isoformat(),
+        safe_csv_value(student.status),
     ]
     if applications:
         for application in applications:
             writer.writerow([
                 'application' if application else 'student', *base,
-                application['university_name'], application['course_name'],
-                application['country_name'], application['status'],
-                application['intake'],
+                safe_csv_value(application['university_name']),
+                safe_csv_value(application['course_name']),
+                safe_csv_value(application['country_name']),
+                safe_csv_value(application['status']),
+                safe_csv_value(application['intake']),
                 application['applied_date'].isoformat() if application['applied_date'] else '',
                 application['deadline'].isoformat() if application['deadline'] else '',
             ])
