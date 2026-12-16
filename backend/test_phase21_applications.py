@@ -36,12 +36,14 @@ class ApplicationApiTests(TestCase):
             full_name='Application Student',
             phone='555-0100',
             destination_country='Canada',
+            enrolled_by=self.staff,
         )
         self.other_student = StudentProfile.objects.create(
             user=self.other_student_user,
             full_name='Other Application Student',
             phone='555-0101',
             destination_country='Australia',
+            enrolled_by=self.staff,
         )
         self.country = Country.objects.create(
             name='Canada',
