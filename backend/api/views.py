@@ -20,6 +20,7 @@ from .models import (
     DEFAULT_CHECKLIST_TEMPLATE, _get_default_checklist,
     CounsellingNote, FollowUp, Task, Appointment, Application, ApplicationOffer,
     ApplicationTimelineEvent,
+    SecurityAuditEvent,
     ApplicationWorkflowProgress, CountryWorkflowStep,
     ApplicationDocumentRequirement, CountryDocumentTemplate
 )
@@ -95,6 +96,24 @@ def normalize_lead_phone(phone):
 def _active_tenant_membership(request):
     return get_active_membership_for_user(
         request.user, request.headers.get('X-Consultancy-ID')
+    )
+
+
+
+def _write_security_audit_event(request, action, outcome, target_type='', target_id='', metadata=None):
+    """Persist minimal tenant-scoped audit metadata; never accept arbitrary request payloads."""
+    membership = _active_tenant_membership(request)
+    if not membership:
+        return None
+    safe_metadata = metadata if isinstance(metadata, dict) else {}
+    return SecurityAuditEvent.objects.create(
+        consultancy=membership.consultancy,
+        actor=request.user if request.user.is_authenticated else None,
+        action=action,
+        target_type=target_type,
+        target_id=str(target_id)[:64] if target_id is not None else '',
+        outcome=outcome,
+        metadata=safe_metadata,
     )
 
 
