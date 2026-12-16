@@ -81,15 +81,18 @@ class PrivateStudentDocumentAccessTests(TestCase):
             country=country,
             country_name="Canada",
         )
-        requirement = ApplicationDocumentRequirement.objects.create(
+        requirement, _ = ApplicationDocumentRequirement.objects.get_or_create(
             application=application,
             template=template,
-            template_requirement=requirement_template,
             document_type="Passport",
-            label="Passport",
-            order=1,
-            student_document=self.document,
+            defaults={
+                "template_requirement": requirement_template,
+                "label": "Passport",
+                "order": 1,
+            },
         )
+        requirement.student_document = self.document
+        requirement.save(update_fields=["student_document", "updated_at"])
 
         data = ApplicationDocumentRequirementSerializer(requirement).data
         self.assertNotIn("file_url", data["document"])
