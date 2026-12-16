@@ -5,10 +5,15 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-change-me-in-production')
-DEBUG = os.getenv('DEBUG', 'True').lower() == 'true'
-if not DEBUG and SECRET_KEY == 'django-insecure-change-me-in-production':
-    raise RuntimeError('SECRET_KEY must be configured when DEBUG is disabled.')
+DEBUG = os.getenv('DEBUG', 'False').strip().lower() == 'true'
+SECRET_KEY = os.getenv('SECRET_KEY', '').strip()
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'dev-only-insecure-key-do-not-use-in-production'
+    else:
+        raise RuntimeError('SECRET_KEY must be configured when DEBUG is disabled.')
+if not DEBUG and (SECRET_KEY.startswith('django-insecure-') or len(SECRET_KEY) < 50):
+    raise RuntimeError('Production SECRET_KEY must be a strong, randomly generated value of at least 50 characters.')
 _allowed_env = os.getenv('ALLOWED_HOSTS', '')
 if _allowed_env:
     ALLOWED_HOSTS = [h.strip() for h in _allowed_env.split(',') if h.strip()]
@@ -157,7 +162,10 @@ REST_FRAMEWORK = {
 # by the hosting platform before setting SECURE_SSL_REDIRECT=true.
 AUTH_TOKEN_TTL_SECONDS = int(os.getenv('AUTH_TOKEN_TTL_SECONDS', '43200'))
 if not DEBUG:
-    SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'true').lower() == 'true'
+    SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'true').strip().lower() == 'true'
+    if os.getenv('TRUST_PROXY_SSL_HEADER', 'false').strip().lower() == 'true':
+        # Only enable when the hosting proxy overwrites X-Forwarded-Proto.
+        SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
