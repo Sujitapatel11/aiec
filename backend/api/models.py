@@ -1052,6 +1052,7 @@ class StudentDataRetentionRequest(models.Model):
         indexes = [
             models.Index(fields=['consultancy', 'status', '-created_at'], name='retention_tenant_status_idx'),
             models.Index(fields=['student', 'status'], name='retention_student_status_idx'),
+            models.UniqueConstraint(fields=['student'], condition=models.Q(status='pending'), name='uniq_pending_student_retention'),
         ]
 
     def __str__(self):
