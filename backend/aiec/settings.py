@@ -137,19 +137,20 @@ if _cors_env:
     CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_env.split(',') if o.strip()]
     if not CORS_ALLOWED_ORIGINS:
         raise RuntimeError('CORS_ALLOWED_ORIGINS cannot be empty when explicitly configured.')
-else:
+elif DEBUG:
     CORS_ALLOWED_ORIGINS = [
-        "https://aiec-three.vercel.app",
         "http://localhost:5173",
         "http://localhost:3000",
         "http://127.0.0.1:5173",
         "http://127.0.0.1:3000",
     ]
+else:
+    raise RuntimeError('CORS_ALLOWED_ORIGINS must be explicitly configured in production.')
 
+_cors_regex_env = os.getenv('CORS_ALLOWED_ORIGIN_REGEXES', '')
 CORS_ALLOWED_ORIGIN_REGEXES = [
-    r"^https://aiec-three-.*\.vercel\.app$",
+    pattern.strip() for pattern in _cors_regex_env.split(',') if pattern.strip()
 ]
-
 CORS_ALLOW_ALL_ORIGINS = False
 
 _csrf_env = os.getenv('CSRF_TRUSTED_ORIGINS', '')
