@@ -1715,13 +1715,22 @@ def student_portal_me(request):
     """
     try:
         profile = StudentProfile.objects.filter(
-            user=request.user, consultancy__is_active=True
-        ).prefetch_related(
+            user=request.user,
+            consultancy__is_active=True,
+        )
+        requested_consultancy_id = request.headers.get('X-Consultancy-ID')
+        if requested_consultancy_id:
+            profile = profile.filter(consultancy_id=requested_consultancy_id)
+        profiles = profile.prefetch_related(
             'applications__course',
             'applications__country__workflows__steps',
             'applications__workflow_progress__workflow_step__workflow',
             'applications__workflow_progress__completed_by',
-        ).get(user=request.user)
+        ).order_by('id')
+        profile_rows = list(profiles[:2])
+        if len(profile_rows) != 1:
+            return Response({'error': 'An unambiguous active student profile is required.'}, status=status.HTTP_409_CONFLICT)
+        profile = profile_rows[0]
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student profile not found for current user.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1751,7 +1760,10 @@ def manage_video_testimonials(request):
     if not _staff_or_admin(request):
         return Response({'error': 'Active consultancy membership required.'}, status=403)
 
-    videos = VideoTestimonial.objects.all()
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin', 'staff'):
+        return Response({'error': 'Active consultancy membership required.'}, status=403)
+    videos = VideoTestimonial.objects.filter(consultancy_id=membership.consultancy_id)
     serializer = VideoTestimonialSerializer(videos, many=True)
     return Response(serializer.data)
 
@@ -1807,6 +1819,7 @@ def upload_video_testimonial(request):
     display_order = int(request.data.get('display_order', 0))
 
     testimonial = VideoTestimonial.objects.create(
+        consultancy_id=_active_tenant_membership(request).consultancy_id,
         student_name=student_name,
         video_url=res['video_url'],
         thumbnail_url=res['thumbnail_url'],
@@ -1830,7 +1843,9 @@ def manage_video_testimonial_detail(request, pk):
         return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     try:
-        testimonial = VideoTestimonial.objects.get(pk=pk)
+        testimonial = VideoTestimonial.objects.get(
+            pk=pk, consultancy_id=_active_tenant_membership(request).consultancy_id
+        )
     except VideoTestimonial.DoesNotExist:
         return Response({'error': 'Video testimonial record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
