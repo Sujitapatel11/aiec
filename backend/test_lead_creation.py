@@ -12,6 +12,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from api.models import Lead
+from test_tenancy_helpers import attach_test_membership
 
 
 class LeadCreationTests(TestCase):
@@ -27,6 +28,9 @@ class LeadCreationTests(TestCase):
         self.student = User.objects.create_user(
             username='lead_student', password='StudentPass123!'
         )
+        attach_test_membership(self.admin)
+        attach_test_membership(self.staff)
+
         self.client = APIClient()
         self.payload = {
             'name': 'New CRM Lead',
@@ -105,11 +109,11 @@ class LeadCreationTests(TestCase):
     def test_lead_filters_reach_the_queryset(self):
         Lead.objects.create(
             name='Canada Lead', email='canada@example.com', phone='9800055555',
-            recommended_country='Canada', course_interest='Computer Science', status='new'
+            recommended_country='Canada', course_interest='Computer Science', status='new', assigned_to=self.staff
         )
         Lead.objects.create(
             name='Australia Lead', email='australia@example.com', phone='9800066666',
-            recommended_country='Australia', course_interest='Business', status='contacted'
+            recommended_country='Australia', course_interest='Business', status='contacted', assigned_to=self.staff
         )
         self.authenticate(self.staff)
         response = self.client.get('/api/leads/?country=Canada&course=Computer%20Science&status=new&search=Canada')

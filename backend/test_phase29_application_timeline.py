@@ -9,6 +9,8 @@ from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from test_tenancy_helpers import attach_test_membership
+
 from api.models import (
     Application,
     ApplicationDocumentRequirement,
@@ -60,6 +62,7 @@ class ApplicationTimelineTests(TestCase):
             course_name='Engineering',
             intake='Fall 2029',
         )
+        attach_test_membership(self.staff)
         self.client = APIClient()
 
     def timeline_url(self, application=None):

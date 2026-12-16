@@ -13,6 +13,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from api.models import Application, Country, Course, ProcessStep, StudentProfile
+from test_tenancy_helpers import attach_test_membership
 
 
 class ApplicationApiTests(TestCase):
@@ -35,12 +36,14 @@ class ApplicationApiTests(TestCase):
             full_name='Application Student',
             phone='555-0100',
             destination_country='Canada',
+            enrolled_by=self.staff,
         )
         self.other_student = StudentProfile.objects.create(
             user=self.other_student_user,
             full_name='Other Application Student',
             phone='555-0101',
             destination_country='Australia',
+            enrolled_by=self.staff,
         )
         self.country = Country.objects.create(
             name='Canada',
@@ -54,6 +57,9 @@ class ApplicationApiTests(TestCase):
             level='Bachelor',
             duration='4 years',
         )
+        attach_test_membership(self.admin)
+        attach_test_membership(self.staff)
+
         self.client = APIClient()
         self.client.force_authenticate(user=self.staff)
 
@@ -201,7 +207,7 @@ class ApplicationApiTests(TestCase):
         self.assertEqual(own_list.status_code, 200)
         self.assertEqual([row['id'] for row in own_list.data], [own_app.id])
         self.assertEqual(own_detail.status_code, 200)
-        self.assertEqual(other_list.status_code, 403)
+        self.assertEqual(other_list.status_code, 404)
         self.assertEqual(other_detail.status_code, 403)
         self.assertEqual(
             self.client.patch(

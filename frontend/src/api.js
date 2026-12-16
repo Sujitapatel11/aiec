@@ -8,7 +8,9 @@ const api = axios.create({
 // Attach token on every request if present
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('aiec_token')
+  const consultancyId = localStorage.getItem('aiec_consultancy_id')
   if (token) config.headers.Authorization = `Token ${token}`
+  if (consultancyId) config.headers['X-Consultancy-ID'] = consultancyId
   return config
 })
 

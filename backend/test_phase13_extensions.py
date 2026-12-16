@@ -23,6 +23,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from api.models import Lead, LeadActivity, FollowUp, Task, Appointment, CounsellingNote
+from test_tenancy_helpers import attach_test_membership
 
 
 class Phase13ExtensionTests(TestCase):
@@ -57,12 +58,16 @@ class Phase13ExtensionTests(TestCase):
         )
         self.student_user.groups.add(student_group)
 
+        attach_test_membership(self.admin)
+        attach_test_membership(self.staff)
+
         self.client = APIClient()
         self.lead = Lead.objects.create(
             name='Extension Test Lead',
             email='ext.lead@example.com',
             phone='+977 98111 22222',
-            status='new'
+            status='new',
+            assigned_to=self.staff,
         )
 
     def auth(self, user):

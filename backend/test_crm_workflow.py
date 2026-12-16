@@ -12,6 +12,7 @@ from django.contrib.auth.models import Group, User
 from django.test import TestCase
 from rest_framework.test import APIClient
 from api.models import Lead, LeadActivity
+from test_tenancy_helpers import attach_test_membership
 
 
 class CRMWorkflowTests(TestCase):
@@ -36,6 +37,10 @@ class CRMWorkflowTests(TestCase):
             username='crm_student', password='StudentPass123!', first_name='Student', last_name='User'
         )
         self.student.groups.add(student_group)
+
+        attach_test_membership(self.admin)
+        attach_test_membership(self.staff1)
+        attach_test_membership(self.staff2)
 
         self.client = APIClient()
         self.lead_payload = {
@@ -103,8 +108,8 @@ class CRMWorkflowTests(TestCase):
 
     # 2. Search
     def test_backend_lead_search(self):
-        Lead.objects.create(name='John Doe', email='john@test.com', phone='+977 98000 11111')
-        Lead.objects.create(name='Jane Smith', email='jane@test.com', phone='+977 98000 22222')
+        Lead.objects.create(name='John Doe', email='john@test.com', phone='+977 98000 11111', assigned_to=self.staff1)
+        Lead.objects.create(name='Jane Smith', email='jane@test.com', phone='+977 98000 22222', assigned_to=self.staff1)
         self.authenticate(self.staff1)
 
         # Search by name
@@ -129,16 +134,13 @@ class CRMWorkflowTests(TestCase):
     def test_combined_backend_filters(self):
         Lead.objects.create(
             name='Lead 1', email='l1@test.com', phone='111',
-            status='new', recommended_country='Canada', course_interest='Data Science'
-        )
+            status='new', recommended_country='Canada', course_interest='Data Science', assigned_to=self.staff1)
         Lead.objects.create(
             name='Lead 2', email='l2@test.com', phone='222',
-            status='contacted', recommended_country='Australia', course_interest='Business'
-        )
+            status='contacted', recommended_country='Australia', course_interest='Business', assigned_to=self.staff1)
         Lead.objects.create(
             name='Lead 3', email='l3@test.com', phone='333',
-            status='new', recommended_country='Canada', course_interest='Cyber Security'
-        )
+            status='new', recommended_country='Canada', course_interest='Cyber Security', assigned_to=self.staff1)
         self.authenticate(self.staff1)
 
         url = '/api/leads/?status=new&country=Canada&course=Data%20Science'
@@ -180,7 +182,7 @@ class CRMWorkflowTests(TestCase):
         staff_users_resp = self.client.get('/api/leads/staff-users/')
         self.assertEqual(staff_users_resp.status_code, 200)
         usernames = [u['username'] for u in staff_users_resp.json()]
-        self.assertIn('crm_admin', usernames)
+        self.assertNotIn('crm_admin', usernames)
         self.assertIn('crm_staff1', usernames)
         self.assertNotIn('crm_student', usernames)
 
@@ -197,7 +199,7 @@ class CRMWorkflowTests(TestCase):
     # 6. Activity History
     def test_activity_creation_retrieval_and_automation(self):
         self.authenticate(self.admin)
-        lead = Lead.objects.create(name='Activity Lead', email='activity@test.com', phone='9898989898')
+        lead = Lead.objects.create(name='Activity Lead', email='activity@test.com', phone='9898989898', assigned_to=self.staff1)
 
         # Add manual activity note
         self.authenticate(self.staff1)
@@ -224,7 +226,7 @@ class CRMWorkflowTests(TestCase):
     # 7. Follow-up System & Overdue Calculation
     def test_followup_date_and_overdue_flag(self):
         self.authenticate(self.staff1)
-        lead = Lead.objects.create(name='Followup Lead', email='followup@test.com', phone='9876543210', status='new')
+        lead = Lead.objects.create(name='Followup Lead', email='followup@test.com', phone='9876543210', status='new', assigned_to=self.staff1)
 
         past_date = (timezone.now() - timedelta(days=2)).isoformat()
         update_resp = self.client.patch(f'/api/leads/{lead.id}/', {'next_follow_up': past_date}, format='json')

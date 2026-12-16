@@ -11,6 +11,7 @@ from django.contrib.auth.models import Group, User
 from django.test import TestCase
 from rest_framework.test import APIClient
 from api.models import Lead, CounsellingNote, FollowUp, Task, Appointment
+from test_tenancy_helpers import attach_test_membership
 
 
 class CounsellingWorkflowTests(TestCase):
@@ -31,12 +32,16 @@ class CounsellingWorkflowTests(TestCase):
         )
         self.student.groups.add(student_group)
 
+        attach_test_membership(self.admin, role='admin')
+        attach_test_membership(self.staff, role='staff')
+
         self.client = APIClient()
         self.lead = Lead.objects.create(
             name='Test Counselling Lead',
             email='counsel.lead@example.com',
             phone='+977 98000 77777',
-            status='new'
+            status='new',
+            assigned_to=self.staff,
         )
 
     def authenticate(self, user):

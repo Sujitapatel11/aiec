@@ -13,6 +13,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from test_tenancy_helpers import attach_test_membership
+
 from api.models import (
     Application, ApplicationOffer, Country, Course, StudentDocument, StudentProfile
 )
@@ -37,7 +39,7 @@ class ApplicationOfferTests(TestCase):
         )
         self.student1_user.groups.add(student_group)
         self.student1 = StudentProfile.objects.create(
-            user=self.student1_user, full_name='Student One', phone='555-0101', destination_country='UK'
+            user=self.student1_user, full_name='Student One', phone='555-0101', destination_country='UK', enrolled_by=self.staff
         )
 
         # Student 2 (for cross-tenant/cross-student IDOR tests)
@@ -46,7 +48,7 @@ class ApplicationOfferTests(TestCase):
         )
         self.student2_user.groups.add(student_group)
         self.student2 = StudentProfile.objects.create(
-            user=self.student2_user, full_name='Student Two', phone='555-0102', destination_country='Canada'
+            user=self.student2_user, full_name='Student Two', phone='555-0102', destination_country='Canada', enrolled_by=self.staff
         )
 
         # Country & Course
@@ -71,6 +73,8 @@ class ApplicationOfferTests(TestCase):
             student=self.student2, document_type='offer_letter', file_name='offer2.pdf', file_url='http://example.com/offer2.pdf'
         )
 
+        attach_test_membership(self.admin, role='admin')
+        attach_test_membership(self.staff, role='staff')
         self.client = APIClient()
 
     # ── MODEL TESTS ──────────────────────────────────────────────────────────

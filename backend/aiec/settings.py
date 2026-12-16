@@ -5,13 +5,27 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-change-me-in-production')
-DEBUG = os.getenv('DEBUG', 'True') == 'True'
+DEBUG = os.getenv('DEBUG', 'False').strip().lower() == 'true'
+SECRET_KEY = os.getenv('SECRET_KEY', '').strip()
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'dev-only-insecure-key-do-not-use-in-production'
+    else:
+        raise RuntimeError('SECRET_KEY must be configured when DEBUG is disabled.')
+if not DEBUG and (SECRET_KEY.startswith('django-insecure-') or len(SECRET_KEY) < 50):
+    raise RuntimeError('Production SECRET_KEY must be a strong, randomly generated value of at least 50 characters.')
 _allowed_env = os.getenv('ALLOWED_HOSTS', '')
 if _allowed_env:
     ALLOWED_HOSTS = [h.strip() for h in _allowed_env.split(',') if h.strip()]
+    if not ALLOWED_HOSTS:
+        raise RuntimeError('ALLOWED_HOSTS cannot be empty when explicitly configured.')
+    if '*' in ALLOWED_HOSTS and not DEBUG:
+        raise RuntimeError('Wildcard ALLOWED_HOSTS is forbidden in production.')
 else:
-    ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver', '.onrender.com', '.vercel.app', '*']
+    if DEBUG:
+        ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver', '.onrender.com', '.vercel.app']
+    else:
+        raise RuntimeError('ALLOWED_HOSTS must be explicitly configured when DEBUG is disabled.')
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -61,6 +75,10 @@ WSGI_APPLICATION = 'aiec.wsgi.application'
 import sys
 
 _db_url = os.getenv('DATABASE_URL', '').strip()
+if not DEBUG and not _db_url:
+    raise RuntimeError('DATABASE_URL must be configured in production; SQLite fallback is disabled.')
+if not DEBUG and _db_url.lower().startswith('sqlite'):
+    raise RuntimeError('SQLite is not supported for production deployments.')
 if 'test' in sys.argv:
     DATABASES = {
         'default': {
@@ -117,30 +135,78 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 _cors_env = os.getenv('CORS_ALLOWED_ORIGINS', '')
 if _cors_env:
     CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_env.split(',') if o.strip()]
-else:
+    if not CORS_ALLOWED_ORIGINS:
+        raise RuntimeError('CORS_ALLOWED_ORIGINS cannot be empty when explicitly configured.')
+elif DEBUG:
     CORS_ALLOWED_ORIGINS = [
-        "https://aiec-three.vercel.app",
         "http://localhost:5173",
         "http://localhost:3000",
         "http://127.0.0.1:5173",
         "http://127.0.0.1:3000",
     ]
+else:
+    raise RuntimeError('CORS_ALLOWED_ORIGINS must be explicitly configured in production.')
 
+_cors_regex_env = os.getenv('CORS_ALLOWED_ORIGIN_REGEXES', '')
 CORS_ALLOWED_ORIGIN_REGEXES = [
-    r"^https://aiec-three-.*\.vercel\.app$",
+    pattern.strip() for pattern in _cors_regex_env.split(',') if pattern.strip()
 ]
-
 CORS_ALLOW_ALL_ORIGINS = False
+
+_csrf_env = os.getenv('CSRF_TRUSTED_ORIGINS', '')
+CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in _csrf_env.split(',') if origin.strip()]
+if not DEBUG and not CSRF_TRUSTED_ORIGINS:
+    raise RuntimeError('CSRF_TRUSTED_ORIGINS must be explicitly configured in production.')
 
 REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    'DEFAULT_THROTTLE_RATES': {
+        # Uses Django's default cache unless a shared cache is configured.
+        # Production multi-worker deployments must configure Redis/Memcached.
+        'login': os.getenv('LOGIN_THROTTLE_RATE', '5/min'),
+        'password_reset_request': os.getenv('PASSWORD_RESET_THROTTLE_RATE', '3/hour'),
+        'password_reset_confirm': os.getenv('PASSWORD_RESET_CONFIRM_THROTTLE_RATE', '5/hour'),
+    },
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
+        'api.authentication.ExpiringTokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
 }
+
+# Production transport/session hardening. TLS termination must be enabled
+# by the hosting platform before setting SECURE_SSL_REDIRECT=true.
+AUTH_TOKEN_TTL_SECONDS = int(os.getenv('AUTH_TOKEN_TTL_SECONDS', '43200'))
+if AUTH_TOKEN_TTL_SECONDS <= 0:
+    raise RuntimeError('AUTH_TOKEN_TTL_SECONDS must be a positive integer.')
+
+REDIS_URL = os.getenv('REDIS_URL', '').strip()
+if not DEBUG and not REDIS_URL:
+    raise RuntimeError('REDIS_URL is required in production for shared throttling/cache state.')
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+            'TIMEOUT': 300,
+        }
+    }
+
+if not DEBUG:
+    SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'true').strip().lower() == 'true'
+    if os.getenv('TRUST_PROXY_SSL_HEADER', 'false').strip().lower() == 'true':
+        # Only enable when the hosting proxy overwrites X-Forwarded-Proto.
+        SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+    SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+    X_FRAME_OPTIONS = 'DENY'
+    SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv('SECURE_HSTS_INCLUDE_SUBDOMAINS', 'true').lower() == 'true'
+    SECURE_HSTS_PRELOAD = os.getenv('SECURE_HSTS_PRELOAD', 'false').lower() == 'true'
 
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 WHATSAPP_NUMBER = os.getenv('WHATSAPP_NUMBER', '+919999999999')

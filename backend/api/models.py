@@ -786,6 +786,12 @@ class Payment(models.Model):
 
 
 class VideoTestimonial(models.Model):
+    consultancy = models.ForeignKey(
+        Consultancy,
+        on_delete=models.PROTECT,
+        related_name='video_testimonials',
+        default=get_default_consultancy,
+    )
     student_name = models.CharField(max_length=200, blank=True, default='')
     video_url = models.URLField(max_length=500)
     thumbnail_url = models.URLField(max_length=500, blank=True, default='')

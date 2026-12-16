@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate, Navigate, Link } from 'react-router-dom'
-import { adminLogin } from '../api'
+import { adminLogin, requestPasswordReset } from '../api'
 
 const MAX_ATTEMPTS = 5
 const LOCKOUT_MS   = 5 * 60 * 1000  // 5 minutes
@@ -12,6 +12,10 @@ export default function Login() {
   const [error, setError]               = useState('')
   const [loading, setLoading]           = useState(false)
   const [forgotModal, setForgotModal]   = useState(false)
+  const [resetEmail, setResetEmail]     = useState('')
+  const [resetLoading, setResetLoading] = useState(false)
+  const [resetMessage, setResetMessage] = useState('')
+  const [resetError, setResetError]     = useState('')
   const [attempts, setAttempts]         = useState(() => Number(sessionStorage.getItem('login_attempts') || 0))
   const [lockedUntil, setLockedUntil]   = useState(() => {
     const until = Number(sessionStorage.getItem('login_locked_until') || 0)
@@ -58,6 +62,21 @@ export default function Login() {
     setError('')
   }
 
+  const handlePasswordReset = async (e) => {
+    e.preventDefault()
+    setResetLoading(true)
+    setResetError('')
+    setResetMessage('')
+    try {
+      const response = await requestPasswordReset({ email: resetEmail })
+      setResetMessage(response.data.message || 'If an account exists, a reset link has been sent.')
+    } catch (err) {
+      setResetError(err.response?.data?.error || 'Unable to request a password reset. Please try again.')
+    } finally {
+      setResetLoading(false)
+    }
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (isLocked) return
@@ -86,6 +105,11 @@ export default function Login() {
       localStorage.setItem('aiec_user', res.data.name || res.data.username)
       localStorage.setItem('aiec_role', userRole)
       if (res.data.user_id) localStorage.setItem('aiec_user_id', res.data.user_id)
+      if (res.data.consultancy_id) {
+        localStorage.setItem('aiec_consultancy_id', String(res.data.consultancy_id))
+      } else {
+        localStorage.removeItem('aiec_consultancy_id')
+      }
       localStorage.setItem('aiec_last_active', Date.now().toString())
 
       if (rememberMe) {
@@ -309,25 +333,31 @@ export default function Login() {
         </div>
       </div>
 
-      {/* Forgot Password Modal (Static Notice) */}
+      {/* Password reset request */}
       {forgotModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl p-6 w-full max-w-sm border border-gray-100 text-center space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-800 flex items-center justify-center text-xl mx-auto border border-slate-200">
-              🔑
-            </div>
-            <h3 className="font-bold text-gray-900 text-base">Password Reset</h3>
-            <p className="text-xs text-gray-600 leading-relaxed bg-slate-50 p-4 rounded-2xl border border-slate-200">
-              Contact your consultancy admin/staff to reset your password.
-            </p>
-            <button
-              type="button"
-              onClick={() => setForgotModal(false)}
-              className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition-all"
-            >
+          <form onSubmit={handlePasswordReset} className="bg-white rounded-3xl shadow-2xl p-6 w-full max-w-sm border border-gray-100 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-800 flex items-center justify-center text-xl mx-auto border border-slate-200">🔑</div>
+            <h3 className="font-bold text-gray-900 text-base text-center">Reset your password</h3>
+            <p className="text-xs text-gray-600">Enter the email address linked to your account. If it exists, we will send a time-limited reset link.</p>
+            <input
+              type="email"
+              value={resetEmail}
+              onChange={(e) => setResetEmail(e.target.value)}
+              placeholder="Account email"
+              autoComplete="email"
+              required
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+            />
+            {resetMessage && <p role="status" className="text-xs text-green-700">{resetMessage}</p>}
+            {resetError && <p role="alert" className="text-xs text-red-700">{resetError}</p>}
+            <button type="submit" disabled={resetLoading} className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl disabled:opacity-50">
+              {resetLoading ? 'Sending…' : 'Send reset link'}
+            </button>
+            <button type="button" onClick={() => setForgotModal(false)} className="w-full py-2.5 text-slate-600 font-semibold text-xs">
               Close
             </button>
-          </div>
+          </form>
         </div>
       )}
 
