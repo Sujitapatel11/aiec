@@ -103,7 +103,6 @@ def security_audit_events(request):
             return Response({'error': 'Invalid action filter.'}, status=400)
         events = events.filter(action=action_filter)
 
-    page = self = None
     from rest_framework.pagination import PageNumberPagination
     paginator = PageNumberPagination()
     paginator.page_size = 50
@@ -118,7 +117,11 @@ def security_audit_events(request):
         'actor_id': event.actor_id,
         'created_at': event.created_at,
     } for event in page]
-    return paginator.get_paginated_response(results)
+    response = paginator.get_paginated_response(results)
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 
 # ── Admin-only viewsets ────────────────────────────────────────────────────
