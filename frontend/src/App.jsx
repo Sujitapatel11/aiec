@@ -18,10 +18,11 @@ const CountryDetail = lazy(() => import('./pages/CountryDetail'))
 const ResetPassword = lazy(() => import('./pages/ResetPassword'))
 const TenantSettings = lazy(() => import('./pages/TenantSettings'))
 const UrmiNexusLanding = lazy(() => import('./pages/UrmiNexusLanding'))
+const ConsultancySignup = lazy(() => import('./pages/ConsultancySignup'))
 
 function AppChrome({ isTenantHost }) {
   const { pathname } = useLocation()
-  if (isTenantHost || pathname === '/' || pathname === '/urminexus' || pathname.startsWith('/login')) return null
+  if (isTenantHost || pathname === '/' || pathname === '/urminexus' || pathname === '/signup' || pathname.startsWith('/login')) return null
   if (pathname.startsWith('/aiec')) return <><Navbar /><Footer /><WhatsAppButton /><ChatBot /></>
   return null
 }
@@ -30,27 +31,13 @@ function PageLoader() {
   return <div className="min-h-screen flex items-center justify-center bg-gray-50"><div className="flex flex-col items-center gap-4"><div className="w-10 h-10 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" /><p className="text-sm text-gray-500 font-medium">Loading...</p></div></div>
 }
 
-function WorkspaceRoutes() {
-  return <>
-    <Route path="/login" element={<Login />} />
-    <Route path="/reset-password/:uidb64/:token" element={<ResetPassword />} />
-    <Route path="/dashboard" element={<PrivateRoute allowedRoles={['admin', 'staff']}><Dashboard /></PrivateRoute>} />
-    <Route path="/tenant-settings" element={<PrivateRoute allowedRoles={['admin']}><TenantSettings /></PrivateRoute>} />
-    <Route path="/staff" element={<PrivateRoute allowedRoles={['admin']}><StaffManagement /></PrivateRoute>} />
-    <Route path="/student-portal" element={<PrivateRoute allowedRoles={['student']}><StudentPortal /></PrivateRoute>} />
-  </>
-}
-
 export default function App() {
   const hostname = window.location.hostname.toLowerCase().replace(/\.$/, '')
-  // Only platform-controlled hosts belong here. Custom consultancy domains
-  // must be verified by the backend and are intentionally not inferred by suffix.
   const configuredPlatformHosts = (import.meta.env.VITE_PLATFORM_HOSTS || 'localhost,127.0.0.1,aiec-three.vercel.app').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
   const isPlatformHost = configuredPlatformHosts.includes(hostname) || hostname.endsWith('.vercel.app') || hostname.endsWith('.onrender.com')
   const isTenantHost = !isPlatformHost
 
   useEffect(() => {
-    // Render Free may sleep; a health request is best-effort and must never block navigation.
     const ping = () => fetch(`${import.meta.env.VITE_API_URL?.replace('/api', '') || 'https://aiec-1.onrender.com'}/`).catch(() => {})
     ping()
     const id = setInterval(ping, 10 * 60 * 1000)
@@ -65,7 +52,12 @@ export default function App() {
             {isTenantHost ? <>
               <Route path="/" element={<TenantWebsite />} />
               <Route path="/urminexus" element={<Navigate to="/" replace />} />
-              <WorkspaceRoutes />
+              <Route path="/login" element={<Login />} />
+              <Route path="/reset-password/:uidb64/:token" element={<ResetPassword />} />
+              <Route path="/dashboard" element={<PrivateRoute allowedRoles={['admin', 'staff']}><Dashboard /></PrivateRoute>} />
+              <Route path="/tenant-settings" element={<PrivateRoute allowedRoles={['admin']}><TenantSettings /></PrivateRoute>} />
+              <Route path="/staff" element={<PrivateRoute allowedRoles={['admin']}><StaffManagement /></PrivateRoute>} />
+              <Route path="/student-portal" element={<PrivateRoute allowedRoles={['student']}><StudentPortal /></PrivateRoute>} />
               <Route path="/apply" element={<Questionnaire />} />
               <Route path="/results/:id" element={<Results />} />
               <Route path="/country/:id" element={<CountryDetail />} />
@@ -73,13 +65,19 @@ export default function App() {
             </> : <>
               <Route path="/" element={<UrmiNexusLanding />} />
               <Route path="/urminexus" element={<Navigate to="/" replace />} />
+              <Route path="/signup" element={<ConsultancySignup />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/reset-password/:uidb64/:token" element={<ResetPassword />} />
+              <Route path="/dashboard" element={<PrivateRoute allowedRoles={['admin', 'staff']}><Dashboard /></PrivateRoute>} />
+              <Route path="/tenant-settings" element={<PrivateRoute allowedRoles={['admin']}><TenantSettings /></PrivateRoute>} />
+              <Route path="/staff" element={<PrivateRoute allowedRoles={['admin']}><StaffManagement /></PrivateRoute>} />
+              <Route path="/student-portal" element={<PrivateRoute allowedRoles={['student']}><StudentPortal /></PrivateRoute>} />
               <Route path="/aiec" element={<Home />} />
               <Route path="/aiec/apply" element={<Questionnaire />} />
               <Route path="/aiec/login" element={<Login />} />
               <Route path="/apply" element={<Navigate to="/aiec/apply" replace />} />
               <Route path="/results/:id" element={<Results />} />
               <Route path="/country/:id" element={<CountryDetail />} />
-              <WorkspaceRoutes />
               <Route path="*" element={<Navigate to="/" replace />} />
             </>}
           </Routes>
