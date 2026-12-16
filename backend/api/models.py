@@ -1017,6 +1017,46 @@ class SecurityAuditEvent(models.Model):
         return f"{self.consultancy_id}:{self.action}:{self.outcome}"
 
 
+class StudentDataLegalHold(models.Model):
+    """Explicit, auditable hold that blocks retention processing for a student."""
+
+    consultancy = models.ForeignKey(
+        Consultancy, on_delete=models.PROTECT, related_name='student_legal_holds'
+    )
+    student = models.ForeignKey(
+        StudentProfile, on_delete=models.PROTECT, related_name='legal_holds'
+    )
+    reason = models.TextField(max_length=1000)
+    placed_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, related_name='placed_student_legal_holds'
+    )
+    placed_at = models.DateTimeField(default=timezone.now)
+    active = models.BooleanField(default=True, db_index=True)
+    released_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='released_student_legal_holds'
+    )
+    release_reason = models.TextField(blank=True, max_length=1000)
+    released_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-placed_at', '-id']
+        indexes = [
+            models.Index(fields=['consultancy', 'active', '-placed_at'], name='legal_hold_tenant_active_idx'),
+            models.Index(fields=['student', 'active'], name='legal_hold_student_active_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['student'],
+                condition=models.Q(active=True),
+                name='uniq_active_student_legal_hold',
+            ),
+        ]
+
+    def __str__(self):
+        return f"Legal hold {self.pk} for student {self.student_id} ({'active' if self.active else 'released'})"
+
+
 class StudentDataRetentionRequest(models.Model):
     """A reviewed request; approval never triggers automatic data destruction."""
 
