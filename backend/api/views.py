@@ -993,7 +993,12 @@ def admin_logout(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def submit_questionnaire(request):
-    serializer = QuestionnaireCreateSerializer(data=request.data)
+    consultancy = _public_consultancy_for_request(request)
+    if not consultancy:
+        return Response({'error': 'Unknown or inactive consultancy.'}, status=404)
+    serializer = QuestionnaireCreateSerializer(
+        data=request.data, context={'consultancy': consultancy}
+    )
     if not serializer.is_valid():
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1021,11 +1026,15 @@ def submit_questionnaire(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def contact_inquiry(request):
+    consultancy = _public_consultancy_for_request(request)
+    if not consultancy:
+        return Response({'error': 'Unknown or inactive consultancy.'}, status=404)
     name = request.data.get('name', '')
     phone = request.data.get('phone', '')
     if not all([name, phone]):
         return Response({'error': 'Name and phone are required.'}, status=400)
     lead = Lead.objects.create(
+        consultancy=consultancy,
         name=name,
         email=request.data.get('email', ''),
         phone=phone,
@@ -1046,8 +1055,6 @@ def profile_recommend(request):
     return Response({'success': True, 'input_profile': profile, 'recommendation': recommendation})
 
 
-@api_view(['POST'])
-@permission_classes([AllowAny])
 def _public_consultancy_for_request(request):
     """Resolve public intake tenant by slug; legacy traffic stays on AIEC."""
     slug = request.headers.get('X-Consultancy-Slug') or request.query_params.get('consultancy') or 'aiec'
@@ -1056,6 +1063,8 @@ def _public_consultancy_for_request(request):
     return Consultancy.objects.filter(slug=slug, is_active=True).first()
 
 
+@api_view(['POST'])
+@permission_classes([AllowAny])
 def capture_lead(request):
     serializer = LeadCaptureSerializer(data=request.data)
     if not serializer.is_valid():
