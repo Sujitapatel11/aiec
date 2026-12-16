@@ -13,7 +13,7 @@ from unittest.mock import patch
 from api.models import (
     Application, ApplicationDocumentRequirement, ApplicationOffer, Consultancy,
     ConsultancyMembership, Country, CountryDocumentRequirement,
-    CountryDocumentTemplate, StudentDocument, StudentProfile,
+    CountryDocumentTemplate, SecurityAuditEvent, StudentDocument, StudentProfile,
 )
 from api.serializers import (
     ApplicationDocumentRequirementSerializer, ApplicationOfferSerializer,
@@ -126,11 +126,17 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.data["error"], "This legacy document must be migrated before secure download.")
         self.assertIn("no-store", response["Cache-Control"])
+        event = SecurityAuditEvent.objects.get(action='student.document.download')
+        self.assertEqual(event.outcome, 'failure')
+        self.assertEqual(event.metadata, {'reason_code': 'legacy_storage_not_migrated'})
 
     def test_student_cannot_request_another_students_document(self):
         self.client.force_authenticate(user=self.other_student_user)
         response = self.client.get(f"/api/documents/{self.document.pk}/download/")
         self.assertEqual(response.status_code, 404)
+        event = SecurityAuditEvent.objects.get(action='student.document.download')
+        self.assertEqual(event.outcome, 'denied')
+        self.assertEqual(event.consultancy_id, self.consultancy.id)
 
     def test_assigned_staff_is_authorized_but_endpoint_fails_closed(self):
         self.client.force_authenticate(user=self.staff)
@@ -181,6 +187,10 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.assertEqual(response.data["expires_in_seconds"], 300)
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        event = SecurityAuditEvent.objects.get(action='student.document.download')
+        self.assertEqual(event.outcome, 'success')
+        self.assertEqual(event.actor_id, self.student_user.id)
+        self.assertEqual(event.target_id, str(self.document.id))
         generate.assert_called_once_with(
             self.document.public_id,
             self.document.file_name,
@@ -200,3 +210,6 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("download_url", response.data)
         self.assertIn("no-store", response["Cache-Control"])
+        event = SecurityAuditEvent.objects.get(action='student.document.download')
+        self.assertEqual(event.outcome, 'failure')
+        self.assertEqual(event.metadata, {'reason_code': 'secure_delivery_unavailable'})
