@@ -124,7 +124,11 @@ class QuestionnaireCreateSerializer(serializers.ModelSerializer):
         phone = validated_data.pop('phone')
         city = validated_data.pop('city', '')
 
+        consultancy = self.context.get('consultancy')
+        if consultancy is None:
+            raise serializers.ValidationError('An active consultancy is required.')
         lead, _ = Lead.objects.get_or_create(
+            consultancy=consultancy,
             email=email,
             defaults={'name': name, 'phone': phone, 'country_of_residence': city}
         )
