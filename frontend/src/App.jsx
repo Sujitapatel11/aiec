@@ -5,6 +5,7 @@ import Footer from './components/Footer'
 import WhatsAppButton from './components/WhatsAppButton'
 import ChatBot from './components/ChatBot'
 import PrivateRoute from './components/PrivateRoute'
+import TenantWebsite from './pages/TenantWebsite'
 
 // Lazy load all pages — only loads when user navigates there
 const Home           = lazy(() => import('./pages/Home'))
@@ -30,6 +31,9 @@ function PageLoader() {
 }
 
 export default function App() {
+  const hostname = window.location.hostname.toLowerCase()
+  const isPlatformHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.vercel.app') || hostname.endsWith('.onrender.com') || hostname === 'aiec.com' || hostname === 'www.aiec.com'
+  const isTenantHost = !isPlatformHost
   // Keep Render backend warm — ping every 10 minutes to avoid cold starts
   useEffect(() => {
     const ping = () => {
@@ -44,11 +48,11 @@ export default function App() {
   return (
     <BrowserRouter>
       <div className="min-h-screen flex flex-col">
-        <Navbar />
+        {!isTenantHost && <Navbar />}
         <main className="flex-1">
           <Suspense fallback={<PageLoader />}>
             <Routes>
-              <Route path="/"                    element={<Home />} />
+              <Route path="/"                    element={isTenantHost ? <TenantWebsite /> : <Home />} />
               <Route path="/apply"               element={<Questionnaire />} />
               <Route path="/results/:id"         element={<Results />} />
               <Route path="/login"               element={<Login />} />
@@ -60,9 +64,9 @@ export default function App() {
             </Routes>
           </Suspense>
         </main>
-        <Footer />
-        <WhatsAppButton />
-        <ChatBot />
+        {!isTenantHost && <Footer />}
+        {!isTenantHost && <WhatsAppButton />}
+        {!isTenantHost && <ChatBot />}
       </div>
     </BrowserRouter>
   )
