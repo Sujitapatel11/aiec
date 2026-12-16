@@ -1988,40 +1988,70 @@ def upload_student_document(request):
 
     # 2. File size validation (Max 15MB)
     max_size_bytes = 15 * 1024 * 1024
-    if doc_file.size > max_size_bytes:
+    if doc_file.size <= 0 or doc_file.size > max_size_bytes:
         return Response(
-            {'error': f"File size exceeds limit (Max 15MB). Your file is {round(doc_file.size / (1024*1024), 1)}MB."},
+            {'error': 'File must be non-empty and no larger than 15MB.'},
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # 3. Check Cloudinary Configuration
+    # 3. Validate file signatures; extensions and client MIME types are untrusted.
+    signatures = {
+        '.pdf': lambda data: data.startswith(b'%PDF-'),
+        '.jpg': lambda data: data.startswith(b'\\xff\\xd8\\xff'),
+        '.jpeg': lambda data: data.startswith(b'\\xff\\xd8\\xff'),
+        '.png': lambda data: data.startswith(b'\\x89PNG\\r\\n\\x1a\\n'),
+    }
+    try:
+        header = doc_file.read(8)
+        doc_file.seek(0)
+    except (AttributeError, OSError):
+        return Response({'error': 'Uploaded file could not be validated.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not signatures[ext](header):
+        return Response(
+            {'error': 'File content does not match the declared document format.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    # 4. Check Cloudinary Configuration
     if not is_cloudinary_configured():
         return Response(
             {'error': 'Document storage is not configured. Please set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in backend/.env.'},
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # 4. Upload to Cloudinary
+    # 5. Upload to Cloudinary, then persist DB state atomically. If DB persistence
+    # fails, attempt to remove the remote object so we do not create an orphan.
     try:
         res = upload_document_to_cloudinary(doc_file)
-    except Exception as e:
-        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        if not res.get('public_id') or res.get('storage_type') != 'authenticated':
+            raise RuntimeError('Private document storage returned incomplete metadata.')
 
-    doc = StudentDocument.objects.create(
-        student=student,
-        document_type=document_type,
-        file_url='',  # Never persist a provider delivery URL for a private document.
-        public_id=res['public_id'],
-        storage_type=res.get('storage_type', 'legacy_public'),
-        file_name=doc_file.name,
-        uploaded_by=request.user,
-        verification_status='pending'
-    )
+        with transaction.atomic():
+            doc = StudentDocument.objects.create(
+                student=student,
+                document_type=document_type,
+                file_url='',  # Never persist a provider delivery URL for a private document.
+                public_id=res['public_id'],
+                storage_type='authenticated',
+                file_name=doc_file.name,
+                uploaded_by=request.user,
+                verification_status='pending'
+            )
 
-    if application_requirement:
-        application_requirement.student_document = doc
-        application_requirement._timeline_actor = request.user
-        application_requirement.save(update_fields=['student_document', 'updated_at'])
+            if application_requirement:
+                application_requirement.student_document = doc
+                application_requirement._timeline_actor = request.user
+                application_requirement.save(update_fields=['student_document', 'updated_at'])
+    except Exception:
+        if res.get('public_id'):
+            delete_document_from_cloudinary(
+                res['public_id'],
+                storage_type='authenticated',
+            )
+        return Response(
+            {'error': 'Document upload could not be completed safely. Please retry.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
 
     return Response(StudentDocumentSerializer(doc).data, status=status.HTTP_201_CREATED)
 
