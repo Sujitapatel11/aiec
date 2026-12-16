@@ -134,19 +134,30 @@ def generate_private_document_download_url(public_id, file_name, expires_in_seco
     )
 
 
-def delete_document_from_cloudinary(public_id):
+def delete_document_from_cloudinary(public_id, storage_type="legacy_public"):
     """
-    Deletes a document asset from Cloudinary using public_id.
-    Tries image resource_type first, then raw if needed.
+    Delete a document asset using the delivery type it was uploaded with.
+    Legacy assets may be image or raw; authenticated assets are image assets.
     """
     if not is_cloudinary_configured() or not public_id:
         return False
 
     configure_cloudinary()
+    delivery_type = "authenticated" if storage_type == "authenticated" else "upload"
     try:
-        res = cloudinary.uploader.destroy(public_id, resource_type="image")
-        if res.get('result') == 'not found':
-            res = cloudinary.uploader.destroy(public_id, resource_type="raw")
+        res = cloudinary.uploader.destroy(
+            public_id,
+            resource_type="image",
+            type=delivery_type,
+            invalidate=True,
+        )
+        if res.get('result') == 'not found' and storage_type != "authenticated":
+            res = cloudinary.uploader.destroy(
+                public_id,
+                resource_type="raw",
+                type="upload",
+                invalidate=True,
+            )
         return res.get('result') in ['ok', 'not found']
     except Exception as e:
         print(f"Cloudinary document deletion error: {e}")
