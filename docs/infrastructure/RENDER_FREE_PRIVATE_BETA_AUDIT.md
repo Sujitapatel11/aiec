@@ -115,7 +115,53 @@ Do not switch student documents to Render local disk: free web-service filesyste
 
 **BLOCKED — persistent object storage credentials/provider are not configured on AIEC-1.** No credentials were retrieved or added. No uploads were tested against a live provider. The current implementation remains fail-closed.
 
-## 9. Release gate
+
+## 10. Cloudflare R2 evaluation — 2026-12-16
+
+Official Cloudflare documentation was checked on 2026-12-16.
+
+### Published Standard-tier free allowance
+
+- 10 GB-month storage per month.
+- 1 million Class A operations per month.
+- 10 million Class B operations per month.
+- Internet egress is free.
+- Infrequent Access is not covered by the free tier.
+- Usage above included allowances is billable. This is not a hard spend cap or a guarantee of zero charges.
+- Cloudflare requires an R2 subscription to be enabled in the account. Do not enable it until billing/usage controls and the account's payment implications are understood.
+
+Sources:
+- https://developers.cloudflare.com/r2/pricing/
+- https://developers.cloudflare.com/r2/get-started/
+- https://developers.cloudflare.com/r2/api/s3/presigned-urls/
+- https://developers.cloudflare.com/r2/reference/data-security/
+
+### Recommended design (not yet implemented)
+
+Use separate private and public storage boundaries:
+1. `aiec-student-documents` — private bucket, no public domain/access. Downloads are mediated by an authenticated Django endpoint that checks active consultancy, student ownership/assignment, document relationship and role before issuing a short-lived presigned GET URL.
+2. `aiec-public-testimonials` — separate bucket for intentionally public video testimonials only. Never place passports, marksheets, bank statements or other personal records in this bucket.
+
+For uploads, Django should authorize the target student and tenant, generate a random object key (not a user-supplied path), constrain content length/type, issue a short-lived presigned PUT, and verify the uploaded object's size/type before creating or finalizing the database record. Do not trust browser-provided MIME types or filenames. Deletion must remove the object and reconcile database state safely. Keep provider credentials server-side only.
+
+R2 presigned URLs are bearer tokens. A holder can perform the signed operation until expiry; URLs must be short-lived and must not be written to logs or persisted as permanent document URLs. Cloudflare documents GET/PUT/HEAD/DELETE presigned operations and a maximum expiry of seven days. R2's automatic encryption-at-rest and TLS in transit are useful baseline controls, but do not replace application authorization, tenant isolation, retention policy, or recovery testing.
+
+### Strict ₹0 budget decision
+
+R2 is a technically suitable candidate, but **it does not satisfy a guaranteed ₹0 / no-surprise-charge requirement by itself**. The published free allowance is usage-based; overages are charged. Therefore:
+- No R2 subscription, bucket, API token, or paid billing resource has been created.
+- Do not add credentials or enable uploads yet.
+- Before adoption, confirm billing method and whether a reliable hard spend cap can be enforced. If a hard cap cannot be guaranteed, the project owner must explicitly accept the risk or choose a storage option with a genuinely enforceable zero-spend boundary.
+- Until then, keep upload endpoints fail-closed.
+
+### Verification still required before implementation
+
+- Confirm whether the Cloudflare account can be used without an unwanted billing commitment.
+- Confirm current account-level free usage and whether it is shared with any other R2 projects.
+- Test private-bucket access denial, short-lived presigned upload/download, CORS restricted to `https://aiec-three.vercel.app`, content validation, tenant isolation, deletion and recovery/export.
+- Update backend models/API serializers and frontend flows to store object keys rather than permanent public URLs for private documents.
+
+## 11. Release gate
 
 The service remains **PRIVATE BETA / NOT PRODUCTION READY** until:
 
