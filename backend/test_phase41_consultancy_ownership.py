@@ -344,6 +344,36 @@ class ConsultancyOwnershipTests(TestCase):
         self.assertEqual(self.client.post(url, payload, format='json').status_code, 409)
 
 
+
+    def test_retention_preflight_is_read_only_tenant_scoped_and_reports_storage_dependencies(self):
+        StudentDocument.objects.create(
+            student=self.student_b, document_type='Passport',
+            file_url='https://example.test/passport.pdf',
+            public_id='legacy/passport',
+            storage_type='legacy_public',
+        )
+        self.client.force_authenticate(user=self.staff_a)
+        cross_tenant = self.client.get(
+            f'/api/students/{self.student_b.pk}/retention-preflight/'
+        )
+        self.assertEqual(cross_tenant.status_code, 404)
+
+        self.client.force_authenticate(user=self.staff_b)
+        before_apps = Application.objects.filter(student=self.student_b).count()
+        before_docs = StudentDocument.objects.filter(student=self.student_b).count()
+        result = self.client.get(
+            f'/api/students/{self.student_b.pk}/retention-preflight/'
+        )
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data['dependencies']['applications'], before_apps)
+        self.assertEqual(result.data['dependencies']['student_documents'], before_docs)
+        self.assertEqual(result.data['document_storage']['legacy_public'], 1)
+        self.assertEqual(result.data['document_storage']['with_provider_public_id'], 1)
+        self.assertFalse(result.data['processing_allowed'])
+        self.assertTrue(StudentProfile.objects.filter(pk=self.student_b.pk).exists())
+        self.assertEqual(Application.objects.filter(student=self.student_b).count(), before_apps)
+        self.assertEqual(StudentDocument.objects.filter(student=self.student_b).count(), before_docs)
+
     def test_legal_hold_blocks_retention_approval_until_admin_releases_it(self):
         # Student B submits; a different admin reviews after a hold is placed.
         self.client.force_authenticate(user=self.student_user_b)
