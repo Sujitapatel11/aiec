@@ -214,3 +214,39 @@ class VerifiedTenantOriginMiddlewareTests(TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertEqual(response['Access-Control-Allow-Origin'], 'https://tenant.example.com')
         self.assertIn('Origin', response['Vary'])
+
+
+    def test_public_testimonials_are_scoped_to_requested_tenant(self):
+        from api.models import VideoTestimonial
+        tenant_b = Consultancy.objects.create(name='Tenant B', slug='tenant-b')
+        VideoTestimonial.objects.create(
+            consultancy=self.tenant,
+            student_name='Tenant A student',
+            video_url='https://cdn.example.test/a.mp4',
+            is_published=True,
+        )
+        VideoTestimonial.objects.create(
+            consultancy=tenant_b,
+            student_name='Tenant B student',
+            video_url='https://cdn.example.test/b.mp4',
+            is_published=True,
+        )
+        response_a = self.client.get(
+            '/api/testimonials/video/public/',
+            HTTP_X_CONSULTANCY_SLUG='tenant-a',
+        )
+        response_b = self.client.get(
+            '/api/testimonials/video/public/',
+            HTTP_X_CONSULTANCY_SLUG='tenant-b',
+        )
+        self.assertEqual(response_a.status_code, 200)
+        self.assertEqual(response_b.status_code, 200)
+        self.assertEqual([row['student_name'] for row in response_a.data], ['Tenant A student'])
+        self.assertEqual([row['student_name'] for row in response_b.data], ['Tenant B student'])
+
+    def test_public_testimonials_reject_unknown_tenant(self):
+        response = self.client.get(
+            '/api/testimonials/video/public/',
+            HTTP_X_CONSULTANCY_SLUG='unknown-tenant',
+        )
+        self.assertEqual(response.status_code, 404)
