@@ -32,7 +32,7 @@ function PageLoader() {
 }
 
 export default function App() {
-  const hostname = window.location.hostname.toLowerCase().replace(/\\.$/, '')
+  const hostname = window.location.hostname.toLowerCase().replace(/\.$/, '')
   const configuredPlatformHosts = (import.meta.env.VITE_PLATFORM_HOSTS || 'localhost,127.0.0.1,aiec.com,www.aiec.com').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
   const isPlatformHost = configuredPlatformHosts.includes(hostname) || hostname.endsWith('.vercel.app') || hostname.endsWith('.onrender.com')
   const isTenantHost = !isPlatformHost
