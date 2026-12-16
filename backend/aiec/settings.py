@@ -19,6 +19,8 @@ if _allowed_env:
     ALLOWED_HOSTS = [h.strip() for h in _allowed_env.split(',') if h.strip()]
     if not ALLOWED_HOSTS:
         raise RuntimeError('ALLOWED_HOSTS cannot be empty when explicitly configured.')
+    if '*' in ALLOWED_HOSTS and not DEBUG:
+        raise RuntimeError('Wildcard ALLOWED_HOSTS is forbidden in production.')
 else:
     if DEBUG:
         ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver', '.onrender.com', '.vercel.app']
@@ -73,6 +75,10 @@ WSGI_APPLICATION = 'aiec.wsgi.application'
 import sys
 
 _db_url = os.getenv('DATABASE_URL', '').strip()
+if not DEBUG and not _db_url:
+    raise RuntimeError('DATABASE_URL must be configured in production; SQLite fallback is disabled.')
+if not DEBUG and _db_url.lower().startswith('sqlite'):
+    raise RuntimeError('SQLite is not supported for production deployments.')
 if 'test' in sys.argv:
     DATABASES = {
         'default': {
@@ -148,6 +154,8 @@ CORS_ALLOW_ALL_ORIGINS = False
 
 _csrf_env = os.getenv('CSRF_TRUSTED_ORIGINS', '')
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in _csrf_env.split(',') if origin.strip()]
+if not DEBUG and not CSRF_TRUSTED_ORIGINS:
+    raise RuntimeError('CSRF_TRUSTED_ORIGINS must be explicitly configured in production.')
 
 REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
