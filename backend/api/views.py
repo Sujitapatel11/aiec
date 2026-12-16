@@ -298,6 +298,84 @@ def review_student_retention_request(request, request_id):
     return response
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def student_retention_preflight(request, student_id):
+    """Read-only inventory of student-linked records before any retention processing."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    try:
+        student = StudentProfile.objects.get(
+            pk=student_id, consultancy=membership.consultancy
+        )
+    except StudentProfile.DoesNotExist:
+        return Response({'error': 'Student record not found.'}, status=404)
+
+    applications = Application.objects.filter(student=student)
+    process_steps = ProcessStep.objects.filter(student=student)
+    documents = StudentDocument.objects.filter(student=student)
+    active_hold = StudentDataLegalHold.objects.filter(student=student, active=True).exists()
+
+    dependencies = {
+        'student_profile': 1,
+        'linked_user_account': 1 if student.user_id else 0,
+        'originating_lead_linked': bool(student.lead_id),
+        'applications': applications.count(),
+        'application_offers': ApplicationOffer.objects.filter(application__student=student).count(),
+        'application_timeline_events': ApplicationTimelineEvent.objects.filter(application__student=student).count(),
+        'application_workflow_progress': ApplicationWorkflowProgress.objects.filter(application__student=student).count(),
+        'application_document_requirements': ApplicationDocumentRequirement.objects.filter(application__student=student).count(),
+        'process_steps': process_steps.count(),
+        'payments': Payment.objects.filter(step__student=student).count(),
+        'student_documents': documents.count(),
+        'counselling_notes': CounsellingNote.objects.filter(student=student).count(),
+        'follow_ups': FollowUp.objects.filter(student=student).count(),
+        'tasks': Task.objects.filter(student=student).count(),
+        'appointments': Appointment.objects.filter(student=student).count(),
+        'retention_requests': StudentDataRetentionRequest.objects.filter(student=student).count(),
+        'legal_holds': StudentDataLegalHold.objects.filter(student=student).count(),
+    }
+    document_storage = {
+        'legacy_public': documents.filter(storage_type='legacy_public').count(),
+        'authenticated': documents.filter(storage_type='authenticated').count(),
+        'with_provider_public_id': documents.exclude(public_id='').count(),
+        'missing_provider_public_id': documents.filter(public_id='').count(),
+    }
+
+    SecurityAuditEvent.objects.create(
+        consultancy=membership.consultancy,
+        actor=request.user,
+        action='student.retention.preflight',
+        target_type='student',
+        target_id=str(student.pk),
+        outcome='success',
+        metadata={
+            'reason_code': 'read_only_retention_dependency_preflight',
+            'active_legal_hold': active_hold,
+            'linked_record_categories': len(dependencies),
+        },
+    )
+
+    response = Response({
+        'student_id': student.pk,
+        'dependencies': dependencies,
+        'document_storage': document_storage,
+        'active_legal_hold': active_hold,
+        'processing_allowed': False,
+        'blocking_reasons': [
+            'Retention processing is not implemented.',
+            'No approved retention schedule or jurisdictional policy is configured.',
+            'Document provider deletion and legacy public-object invalidation are not verified.',
+        ],
+        'message': 'Read-only inventory only. No records or files were modified.',
+    })
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    return response
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def place_student_legal_hold(request, student_id):
