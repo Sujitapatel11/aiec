@@ -34,6 +34,7 @@ class StudentSearchTests(TestCase):
             full_name='Country Search Student',
             phone='555-0100',
             destination_country='Canada',
+            enrolled_by=self.staff,
         )
         self.other_user = User.objects.create_user(
             username='other_student', email='other@example.com', password='StudentPass123!'
@@ -43,6 +44,7 @@ class StudentSearchTests(TestCase):
             full_name='Other Student',
             phone='555-0101',
             destination_country='Australia',
+            enrolled_by=self.staff,
         )
         attach_test_membership(self.admin)
         attach_test_membership(self.staff)
@@ -58,6 +60,7 @@ class StudentSearchTests(TestCase):
             'phone': '555-0110',
             'recommended_country': 'Canada',
             'status': 'new',
+            'assigned_to': self.staff,
         }
         values.update(kwargs)
         return Lead.objects.create(**values)
@@ -88,6 +91,7 @@ class StudentSearchTests(TestCase):
                 phone=f'555-02{index:02d}',
                 destination_country='New Zealand',
                 status=student_status,
+                enrolled_by=self.staff,
             )
 
         response = self.client.get('/api/students/', {'page': 1, 'page_size': 2})
