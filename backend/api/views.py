@@ -2191,11 +2191,28 @@ def download_student_document(request, pk):
         authorized = profiles.filter(pk=student.pk).exists()
 
     if not authorized:
+        SecurityAuditEvent.objects.create(
+            consultancy=student.consultancy,
+            actor=request.user,
+            action='student.document.download',
+            target_type='student_document',
+            target_id=str(document.pk),
+            outcome='denied',
+        )
         response = Response({'error': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
         response['Cache-Control'] = cache_control
         return response
 
     if document.storage_type != 'authenticated':
+        SecurityAuditEvent.objects.create(
+            consultancy=student.consultancy,
+            actor=request.user,
+            action='student.document.download',
+            target_type='student_document',
+            target_id=str(document.pk),
+            outcome='failure',
+            metadata={'reason_code': 'legacy_storage_not_migrated'},
+        )
         response = Response(
             {'error': 'This legacy document must be migrated before secure download.'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -2210,6 +2227,15 @@ def download_student_document(request, pk):
             expires_in_seconds=300,
         )
     except Exception:
+        SecurityAuditEvent.objects.create(
+            consultancy=student.consultancy,
+            actor=request.user,
+            action='student.document.download',
+            target_type='student_document',
+            target_id=str(document.pk),
+            outcome='failure',
+            metadata={'reason_code': 'secure_delivery_unavailable'},
+        )
         response = Response(
             {'error': 'Secure document delivery is temporarily unavailable.'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -2217,6 +2243,14 @@ def download_student_document(request, pk):
         response['Cache-Control'] = cache_control
         return response
 
+    SecurityAuditEvent.objects.create(
+        consultancy=student.consultancy,
+        actor=request.user,
+        action='student.document.download',
+        target_type='student_document',
+        target_id=str(document.pk),
+        outcome='success',
+    )
     response = Response({'download_url': download_url, 'expires_in_seconds': 300})
     response['Cache-Control'] = cache_control
     response['Referrer-Policy'] = 'no-referrer'
