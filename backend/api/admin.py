@@ -4,7 +4,7 @@ from .models import (
     StudentProfile, StudentIdSequence, ProcessStep, Payment, StudentDocument, Application, ApplicationOffer,
     CountryWorkflow, CountryWorkflowStep, ApplicationWorkflowProgress,
     CountryDocumentTemplate, CountryDocumentRequirement,
-    Consultancy, ConsultancyMembership,
+    Consultancy, ConsultancyMembership, ConsultancyDomain, ConsultancyWebsite,
 )
 
 
@@ -218,3 +218,19 @@ class ConsultancyMembershipAdmin(admin.ModelAdmin):
     list_filter = ['role', 'is_active', 'consultancy']
     search_fields = ['consultancy__name', 'user__username', 'user__email']
     readonly_fields = ['created_at']
+
+
+@admin.register(ConsultancyDomain)
+class ConsultancyDomainAdmin(admin.ModelAdmin):
+    list_display = ['domain', 'consultancy', 'is_verified', 'is_primary', 'created_at']
+    list_filter = ['is_verified', 'is_primary']
+    search_fields = ['domain', 'consultancy__name']
+    readonly_fields = ['verification_token', 'created_at']
+
+
+@admin.register(ConsultancyWebsite)
+class ConsultancyWebsiteAdmin(admin.ModelAdmin):
+    list_display = ['consultancy', 'is_published', 'updated_at']
+    list_filter = ['is_published']
+    search_fields = ['consultancy__name', 'contact_email']
+    readonly_fields = ['updated_at']
