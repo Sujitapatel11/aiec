@@ -231,3 +231,14 @@ class PrivateStudentDocumentAccessTests(TestCase):
         )
         self.assertEqual(response.status_code, 400)
         upload.assert_not_called()
+
+
+    @patch("api.views.delete_document_from_cloudinary")
+    def test_delete_retains_record_when_storage_identity_is_missing(self, delete_storage):
+        self.client.force_authenticate(user=self.admin)
+        self.document.public_id = ""
+        self.document.save(update_fields=["public_id"])
+        response = self.client.delete(f"/api/documents/{self.document.pk}/")
+        self.assertEqual(response.status_code, 503)
+        self.assertTrue(StudentDocument.objects.filter(pk=self.document.pk).exists())
+        delete_storage.assert_not_called()
