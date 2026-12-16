@@ -162,21 +162,25 @@ def create_student_retention_request(request, student_id):
     if StudentDataRetentionRequest.objects.filter(student=student, status='pending').exists():
         return Response({'error': 'A pending retention request already exists.'}, status=409)
 
-    retention_request = StudentDataRetentionRequest.objects.create(
-        consultancy=student.consultancy,
-        student=student,
-        requested_by=request.user,
-        reason=reason.strip(),
-    )
-    SecurityAuditEvent.objects.create(
-        consultancy=student.consultancy,
-        actor=request.user,
-        action='student.retention.request',
-        target_type='student',
-        target_id=str(student.pk),
-        outcome='requested',
-        metadata={'reason_code': 'student_data_retention_review_requested'},
-    )
+    try:
+        with transaction.atomic():
+            retention_request = StudentDataRetentionRequest.objects.create(
+                consultancy=student.consultancy,
+                student=student,
+                requested_by=request.user,
+                reason=reason.strip(),
+            )
+            SecurityAuditEvent.objects.create(
+                consultancy=student.consultancy,
+                actor=request.user,
+                action='student.retention.request',
+                target_type='student',
+                target_id=str(student.pk),
+                outcome='requested',
+                metadata={'reason_code': 'student_data_retention_review_requested'},
+            )
+    except IntegrityError:
+        return Response({'error': 'A pending retention request already exists.'}, status=409)
     response = Response({
         'id': retention_request.pk,
         'student_id': student.pk,
