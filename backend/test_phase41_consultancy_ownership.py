@@ -297,7 +297,9 @@ class ConsultancyOwnershipTests(TestCase):
         self.assertEqual(StudentDataRetentionRequest.objects.get(pk=request_id).status, 'pending')
 
     def test_retention_requests_are_tenant_scoped_and_reviewed_by_another_admin(self):
-        self.client.force_authenticate(user=self.student_user_b)
+        # Tenant admin submits this request on the student's behalf. The same
+        # admin must not approve their own request (maker-checker separation).
+        self.client.force_authenticate(user=self.staff_b)
         response = self.client.post(
             f'/api/students/{self.student_b.pk}/retention-requests/',
             {'reason': 'Please review my personal data retention request.'},
