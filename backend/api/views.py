@@ -1503,7 +1503,7 @@ def export_student_data(request, pk):
         if value is None:
             return ''
         text_value = str(value)
-        if text_value.lstrip().startswith(('=', '+', '-', '@', '\\t', '\\r')):
+        if text_value.lstrip(' \\t\\r\\n').startswith(('=', '+', '-', '@')) or text_value.startswith(('\\t', '\\r', '\\n')):
             return "'" + text_value
         return text_value
 
