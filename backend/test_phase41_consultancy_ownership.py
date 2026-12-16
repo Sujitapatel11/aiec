@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.authtoken.models import Token
 
-from api.models import Consultancy, ConsultancyMembership, Lead, StudentProfile, Application, StudentDocument
+from api.models import (Consultancy, ConsultancyMembership, Lead, StudentProfile, Application, StudentDocument, CounsellingNote, FollowUp, Task, Appointment)
 from api.tenancy import get_active_consultancy_for_user, get_active_membership_for_user
 
 
@@ -200,6 +200,47 @@ class ConsultancyOwnershipTests(TestCase):
         )
         self.assertEqual(upload.status_code, 400)
         self.assertIn('No document file', upload.data['error'])
+
+
+    def test_related_record_writes_reject_cross_tenant_references(self):
+        lead_a = Lead.objects.create(
+            consultancy=self.a, name='Tenant A Lead', email='lead-a@example.test', phone='111'
+        )
+        lead_b = Lead.objects.create(
+            consultancy=self.b, name='Tenant B Lead', email='lead-b@example.test', phone='222'
+        )
+        self.client.force_authenticate(user=self.staff_a)
+
+        cases = [
+            ('/api/counselling-notes/', {'lead': lead_b.pk, 'content': 'Cross-tenant note'}),
+            ('/api/counselling-notes/', {'student': self.student_b.pk, 'content': 'Cross-tenant note'}),
+            ('/api/follow-ups/', {'lead': lead_b.pk, 'title': 'Cross-tenant follow-up', 'due_at': '2030-01-01T10:00:00Z'}),
+            ('/api/tasks/', {'student': self.student_b.pk, 'title': 'Cross-tenant task'}),
+            ('/api/appointments/', {'lead': lead_b.pk, 'title': 'Cross-tenant appointment', 'appointment_date': '2030-01-01T10:00:00Z'}),
+            ('/api/follow-ups/', {'lead': lead_a.pk, 'assigned_to': self.staff_b.pk, 'title': 'Foreign assignee', 'due_at': '2030-01-01T10:00:00Z'}),
+        ]
+        for url, payload in cases:
+            with self.subTest(url=url, payload=payload):
+                response = self.client.post(url, payload, format='json')
+                self.assertEqual(response.status_code, 400, response.data)
+
+    def test_public_capture_lead_routes_to_requested_active_consultancy(self):
+        payload = {'name': 'Tenant B Public Lead', 'email': 'shared@example.test', 'phone': '222'}
+        response = self.client.post(
+            '/api/capture-lead/', payload, format='json',
+            HTTP_X_CONSULTANCY_SLUG='tenant-b',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        lead = Lead.objects.get(email='shared@example.test')
+        self.assertEqual(lead.consultancy_id, self.b.pk)
+
+    def test_public_capture_rejects_unknown_consultancy(self):
+        response = self.client.post(
+            '/api/capture-lead/',
+            {'name': 'Unknown', 'email': 'unknown@example.test', 'phone': '333'},
+            format='json', HTTP_X_CONSULTANCY_SLUG='not-a-tenant',
+        )
+        self.assertEqual(response.status_code, 404)
 
     def test_student_can_only_list_own_applications(self):
         self.client.force_authenticate(user=self.student_user_a)
