@@ -66,7 +66,7 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.client.force_authenticate(user=self.student_user)
         response = self.client.get(f"/api/documents/{self.document.pk}/download/")
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.data["error"], "Private document delivery is not configured.")
+        self.assertEqual(response.data["error"], "This legacy document must be migrated before secure download.")
         self.assertIn("no-store", response["Cache-Control"])
 
     def test_student_cannot_request_another_students_document(self):
