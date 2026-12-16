@@ -17,6 +17,7 @@ const StaffManagement = lazy(() => import('./pages/StaffManagement'))
 const StudentPortal  = lazy(() => import('./pages/StudentPortal'))
 const CountryDetail  = lazy(() => import('./pages/CountryDetail'))
 const ResetPassword  = lazy(() => import('./pages/ResetPassword'))
+const TenantSettings = lazy(() => import('./pages/TenantSettings'))
 
 // Loading spinner
 function PageLoader() {
@@ -59,6 +60,7 @@ export default function App() {
               <Route path="/country/:id"         element={<CountryDetail />} />
               <Route path="/reset-password/:uidb64/:token" element={<ResetPassword />} />
               <Route path="/dashboard"           element={<PrivateRoute allowedRoles={['admin', 'staff']}><Dashboard /></PrivateRoute>} />
+              <Route path="/tenant-settings"     element={<PrivateRoute allowedRoles={['admin', 'staff']}><TenantSettings /></PrivateRoute>} />
               <Route path="/staff"               element={<PrivateRoute allowedRoles={['admin']}><StaffManagement /></PrivateRoute>} />
               <Route path="/student-portal"      element={<PrivateRoute allowedRoles={['student']}><StudentPortal /></PrivateRoute>} />
             </Routes>
