@@ -1,6 +1,9 @@
 import os
 import cloudinary
 import cloudinary.uploader
+import cloudinary.utils
+import os
+import time
 
 def is_cloudinary_configured():
     """Checks if Cloudinary credentials are set in environment variables."""
@@ -81,10 +84,16 @@ def upload_document_to_cloudinary(file_obj, folder="aiec/student_documents"):
 
     configure_cloudinary()
 
+    # Student documents must never use Cloudinary's default public delivery type.
+    # PDF, JPG and PNG are uploaded as image assets; PDFs are supported by
+    # Cloudinary's image resource type.
     response = cloudinary.uploader.upload(
         file_obj,
-        resource_type="auto",
-        folder=folder
+        resource_type="image",
+        type="authenticated",
+        folder=folder,
+        unique_filename=True,
+        overwrite=False,
     )
 
     file_url = response.get('secure_url') or response.get('url')
@@ -92,8 +101,37 @@ def upload_document_to_cloudinary(file_obj, folder="aiec/student_documents"):
 
     return {
         'file_url': file_url,
-        'public_id': public_id
+        'public_id': public_id,
+        'storage_type': 'authenticated',
     }
+
+
+def generate_private_document_download_url(public_id, file_name, expires_in_seconds=300):
+    """
+    Generate a short-lived signed download URL for an authenticated document.
+
+    This function must only be called after application-level authorization.
+    The API secret stays server-side; callers receive a five-minute bearer URL.
+    """
+    if not is_cloudinary_configured():
+        raise ValueError("Private document storage is not configured.")
+    if not public_id or not file_name:
+        raise ValueError("Private document metadata is incomplete.")
+
+    extension = os.path.splitext(file_name)[1].lower().lstrip(".")
+    if extension not in {"pdf", "jpg", "jpeg", "png"}:
+        raise ValueError("Unsupported private document format.")
+
+    configure_cloudinary()
+    return cloudinary.utils.private_download_url(
+        public_id,
+        extension,
+        resource_type="image",
+        type="authenticated",
+        expires_at=int(time.time()) + int(expires_in_seconds),
+        attachment=True,
+        secure=True,
+    )
 
 
 def delete_document_from_cloudinary(public_id):
