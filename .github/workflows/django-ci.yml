@@ -6,6 +6,7 @@ on:
       - recovery/phase4-rebuild
       - security/backend-production-hardening
       - infra/render-free-compatibility-audit
+      - security/student-data-privacy-retention-pr8-base
     paths:
       - "backend/**"
       - "frontend/**"
@@ -78,6 +79,7 @@ jobs:
             test_crm_workflow \
             test_document_system \
             test_private_document_access \
+            test_security_audit_events \
             test_cloudinary_private_documents \
             test_lead_creation \
             test_password_reset \
