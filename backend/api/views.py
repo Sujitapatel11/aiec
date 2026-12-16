@@ -272,10 +272,22 @@ class LeadViewSet(viewsets.ModelViewSet):
                 except User.DoesNotExist:
                     return Response({'error': 'Assigned staff user not found.'}, status=status.HTTP_400_BAD_REQUEST)
 
-                if not request.user.is_superuser and assignee != request.user:
+                membership = _active_tenant_membership(request)
+                if not membership or membership.role not in ('owner', 'admin'):
                     return Response(
-                        {'error': 'Only Admins can assign or reassign leads to other staff members.'},
+                        {'error': 'Only consultancy owners or admins can assign leads.'},
                         status=status.HTTP_403_FORBIDDEN
+                    )
+                if not ConsultancyMembership.objects.filter(
+                    consultancy_id=membership.consultancy_id,
+                    user=assignee,
+                    role__in=('admin', 'staff'),
+                    is_active=True,
+                    consultancy__is_active=True,
+                ).exists():
+                    return Response(
+                        {'error': 'Assignee must be an active member of this consultancy.'},
+                        status=status.HTTP_400_BAD_REQUEST
                     )
 
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
@@ -2619,11 +2631,8 @@ def application_timeline(request, pk):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    is_staff_or_admin = (
-        request.user.is_superuser
-        or request.user.is_staff
-        or request.user.groups.filter(name='Staff').exists()
-    )
+    # Tenant membership is the sole authority for staff timeline writes.
+    is_staff_or_admin = _staff_or_admin(request)
     if request.method == 'GET':
         events = ApplicationTimelineEvent.objects.filter(
             application=application,
