@@ -1997,9 +1997,9 @@ def upload_student_document(request):
     # 3. Validate file signatures; extensions and client MIME types are untrusted.
     signatures = {
         '.pdf': lambda data: data.startswith(b'%PDF-'),
-        '.jpg': lambda data: data.startswith(b'\\xff\\xd8\\xff'),
-        '.jpeg': lambda data: data.startswith(b'\\xff\\xd8\\xff'),
-        '.png': lambda data: data.startswith(b'\\x89PNG\\r\\n\\x1a\\n'),
+        '.jpg': lambda data: data.startswith(b'\xff\xd8\xff),
+        '.jpeg': lambda data: data.startswith(b'\xff\xd8\xff),
+        '.png': lambda data: data.startswith(b'\x89PNG\r\n\x1a\n),
     }
     try:
         header = doc_file.read(8)
