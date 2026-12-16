@@ -155,7 +155,8 @@ REST_FRAMEWORK = {
         # Uses Django's default cache unless a shared cache is configured.
         # Production multi-worker deployments must configure Redis/Memcached.
         'login': os.getenv('LOGIN_THROTTLE_RATE', '5/min'),
-        'password_reset': os.getenv('PASSWORD_RESET_THROTTLE_RATE', '3/hour'),
+        'password_reset_request': os.getenv('PASSWORD_RESET_THROTTLE_RATE', '3/hour'),
+        'password_reset_confirm': os.getenv('PASSWORD_RESET_CONFIRM_THROTTLE_RATE', '5/hour'),
     },
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'api.authentication.ExpiringTokenAuthentication',
