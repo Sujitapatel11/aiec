@@ -149,11 +149,12 @@ export default function UrmiNexusLanding() {
         <Brand/>
         <nav aria-label="Main navigation" className="hidden items-center gap-8 text-sm font-medium text-slate-600 md:flex">{nav.map(([label,href])=><a key={href} href={href} className="transition hover:text-blue-700">{label}</a>)}</nav>
         <div className="flex items-center gap-2">
+          <Link to="/login" className="hidden rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 sm:inline-flex">Workspace login</Link>
           <a href="#early-access" className="hidden items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 sm:inline-flex">Request early access <ArrowUpRight size={15}/></a>
           <button type="button" aria-label={menuOpen?'Close navigation':'Open navigation'} aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)} className="grid h-10 w-10 place-items-center rounded-lg border border-slate-200 text-slate-700 md:hidden">{menuOpen?<X size={19}/>:<Menu size={19}/>}</button>
         </div>
       </div>
-      {menuOpen && <nav aria-label="Mobile navigation" className="border-t border-slate-100 bg-white px-5 py-4 shadow-lg md:hidden">{nav.map(([label,href])=><a key={href} href={href} onClick={closeMenu} className="block rounded-lg px-3 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">{label}</a>)}<a href="#early-access" onClick={closeMenu} className="mt-2 block rounded-xl bg-slate-950 px-4 py-3 text-center text-sm font-bold text-white">Request early access</a></nav>}
+      {menuOpen && <nav aria-label="Mobile navigation" className="border-t border-slate-100 bg-white px-5 py-4 shadow-lg md:hidden">{nav.map(([label,href])=><a key={href} href={href} onClick={closeMenu} className="block rounded-lg px-3 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">{label}</a>)}<Link to="/login" onClick={closeMenu} className="mt-2 block rounded-xl border border-slate-200 px-4 py-3 text-center text-sm font-bold text-slate-800">Workspace login</Link><a href="#early-access" onClick={closeMenu} className="mt-2 block rounded-xl bg-slate-950 px-4 py-3 text-center text-sm font-bold text-white">Request early access</a></nav>}
     </header>
     <main id="main-content">
       <section className="relative isolate overflow-hidden bg-[#071326] text-white">
