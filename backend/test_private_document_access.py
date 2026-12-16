@@ -94,6 +94,46 @@ class PrivateStudentDocumentAccessTests(TestCase):
         # User deletion sets the audit actor to NULL; event remains retained.
         self.assertIsNone(event.actor_id)
 
+
+    def test_student_can_export_own_minimized_data_and_export_is_audited(self):
+        self.client.force_authenticate(user=self.student_user)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/csv", response["Content-Type"])
+        self.assertIn("attachment;", response["Content-Disposition"])
+        self.assertEqual(response["Cache-Control"], "no-store, private")
+        self.assertIn("Private Document Student", response.content.decode())
+        self.assertNotIn("notes", response.content.decode().lower())
+        self.assertNotIn("storage.example.test", response.content.decode())
+        event = SecurityAuditEvent.objects.get(action="student.data.export")
+        self.assertEqual(event.outcome, "success")
+        self.assertEqual(event.actor_id, self.student_user.id)
+
+    def test_student_cannot_export_another_students_data(self):
+        self.client.force_authenticate(user=self.other_student_user)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(SecurityAuditEvent.objects.filter(action="student.data.export").exists())
+
+    def test_assigned_staff_can_export_only_assigned_student_data(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        self.assertEqual(response.status_code, 200)
+        event = SecurityAuditEvent.objects.get(action="student.data.export")
+        self.assertEqual(event.consultancy_id, self.consultancy.id)
+        self.assertEqual(event.actor_id, self.staff.id)
+
+    def test_export_does_not_include_private_document_urls_or_internal_notes(self):
+        self.student.notes = "Internal counselling note must not leak"
+        self.student.save(update_fields=["notes"])
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        body = response.content.decode()
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Internal counselling note", body)
+        self.assertNotIn("private/passport", body)
+        self.assertNotIn("storage.example.test", body)
+
     def test_document_serializer_never_returns_storage_url_or_provider_id(self):
         data = StudentDocumentSerializer(self.document).data
         self.assertNotIn("file_url", data)
