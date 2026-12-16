@@ -1,0 +1,101 @@
+import os
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "aiec.settings")
+
+import django
+django.setup()
+
+from django.contrib.auth.models import User
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from api.models import Consultancy, ConsultancyMembership, StudentDocument, StudentProfile
+from api.serializers import StudentDocumentSerializer
+from test_tenancy_helpers import attach_test_membership
+
+
+class PrivateStudentDocumentAccessTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(username="private_doc_staff", password="pass")
+        self.admin = User.objects.create_user(username="private_doc_admin", password="pass")
+        self.student_user = User.objects.create_user(username="private_doc_student", password="pass")
+        self.other_student_user = User.objects.create_user(username="private_doc_other", password="pass")
+
+        self.staff_membership = attach_test_membership(self.staff, role="staff")
+        self.admin_membership = attach_test_membership(self.admin, role="admin")
+        self.consultancy = self.staff_membership.consultancy
+
+        self.student = StudentProfile.objects.create(
+            user=self.student_user,
+            full_name="Private Document Student",
+            phone="9800000001",
+            destination_country="Canada",
+            consultancy=self.consultancy,
+            enrolled_by=self.staff,
+        )
+        self.other_student = StudentProfile.objects.create(
+            user=self.other_student_user,
+            full_name="Other Private Document Student",
+            phone="9800000002",
+            destination_country="Canada",
+            consultancy=self.consultancy,
+        )
+        self.document = StudentDocument.objects.create(
+            student=self.student,
+            document_type="Passport",
+            file_url="https://storage.example.test/private/passport.pdf",
+            public_id="private/passport",
+            file_name="passport.pdf",
+            uploaded_by=self.student_user,
+        )
+
+    def test_document_serializer_never_returns_storage_url_or_provider_id(self):
+        data = StudentDocumentSerializer(self.document).data
+        self.assertNotIn("file_url", data)
+        self.assertNotIn("public_id", data)
+        self.assertIn("download_url", data)
+        self.assertIn(f"/api/documents/{self.document.pk}/download/", data["download_url"])
+
+    def test_unauthenticated_download_is_denied(self):
+        response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+        self.assertIn(response.status_code, (401, 403))
+
+    def test_student_can_request_own_document_but_delivery_fails_closed(self):
+        self.client.force_authenticate(user=self.student_user)
+        response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data["error"], "Private document delivery is not configured.")
+        self.assertIn("no-store", response["Cache-Control"])
+
+    def test_student_cannot_request_another_students_document(self):
+        self.client.force_authenticate(user=self.other_student_user)
+        response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+        self.assertEqual(response.status_code, 404)
+
+    def test_assigned_staff_is_authorized_but_endpoint_fails_closed(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+        self.assertEqual(response.status_code, 503)
+
+    def test_unassigned_staff_cannot_request_document(self):
+        unassigned = User.objects.create_user(username="private_doc_unassigned", password="pass")
+        attach_test_membership(unassigned, role="staff")
+        self.client.force_authenticate(user=unassigned)
+        response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+        self.assertEqual(response.status_code, 404)
+
+    def test_other_tenant_cannot_request_document(self):
+        other_tenant = Consultancy.objects.create(name="Other Consultancy", slug="other-private-doc-tenant")
+        other_staff = User.objects.create_user(username="private_doc_other_tenant_staff", password="pass")
+        ConsultancyMembership.objects.create(
+            consultancy=other_tenant, user=other_staff, role="admin", is_active=True
+        )
+        self.client.force_authenticate(user=other_staff)
+        response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+        self.assertEqual(response.status_code, 404)
+
+    def test_tenant_admin_is_authorized_but_endpoint_fails_closed(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+        self.assertEqual(response.status_code, 503)
