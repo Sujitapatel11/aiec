@@ -5,6 +5,7 @@ import Footer from './components/Footer'
 import WhatsAppButton from './components/WhatsAppButton'
 import ChatBot from './components/ChatBot'
 import PrivateRoute from './components/PrivateRoute'
+import TenantWebsite from './pages/TenantWebsite'
 
 // Lazy load all pages — only loads when user navigates there
 const Home           = lazy(() => import('./pages/Home'))
@@ -16,6 +17,7 @@ const StaffManagement = lazy(() => import('./pages/StaffManagement'))
 const StudentPortal  = lazy(() => import('./pages/StudentPortal'))
 const CountryDetail  = lazy(() => import('./pages/CountryDetail'))
 const ResetPassword  = lazy(() => import('./pages/ResetPassword'))
+const TenantSettings = lazy(() => import('./pages/TenantSettings'))
 
 // Loading spinner
 function PageLoader() {
@@ -30,6 +32,10 @@ function PageLoader() {
 }
 
 export default function App() {
+  const hostname = window.location.hostname.toLowerCase().replace(/\.$/, '')
+  const configuredPlatformHosts = (import.meta.env.VITE_PLATFORM_HOSTS || 'localhost,127.0.0.1,aiec.com,www.aiec.com').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
+  const isPlatformHost = configuredPlatformHosts.includes(hostname) || hostname.endsWith('.vercel.app') || hostname.endsWith('.onrender.com')
+  const isTenantHost = !isPlatformHost
   // Keep Render backend warm — ping every 10 minutes to avoid cold starts
   useEffect(() => {
     const ping = () => {
@@ -44,25 +50,35 @@ export default function App() {
   return (
     <BrowserRouter>
       <div className="min-h-screen flex flex-col">
-        <Navbar />
+        {!isTenantHost && <Navbar />}
         <main className="flex-1">
           <Suspense fallback={<PageLoader />}>
             <Routes>
-              <Route path="/"                    element={<Home />} />
+              {isTenantHost ? (
+              <>
+                <Route path="/" element={<TenantWebsite />} />
+                <Route path="*" element={<div className="min-h-screen grid place-items-center px-6 text-center"><div><h1 className="text-2xl font-bold text-slate-900">Page not found</h1><p className="mt-2 text-slate-600">This page is not available on this consultancy website.</p></div></div>} />
+              </>
+            ) : (
+              <>
+                <Route path="/" element={<Home />} />
               <Route path="/apply"               element={<Questionnaire />} />
               <Route path="/results/:id"         element={<Results />} />
               <Route path="/login"               element={<Login />} />
               <Route path="/country/:id"         element={<CountryDetail />} />
               <Route path="/reset-password/:uidb64/:token" element={<ResetPassword />} />
               <Route path="/dashboard"           element={<PrivateRoute allowedRoles={['admin', 'staff']}><Dashboard /></PrivateRoute>} />
+              <Route path="/tenant-settings"     element={<PrivateRoute allowedRoles={['admin']}><TenantSettings /></PrivateRoute>} />
               <Route path="/staff"               element={<PrivateRoute allowedRoles={['admin']}><StaffManagement /></PrivateRoute>} />
               <Route path="/student-portal"      element={<PrivateRoute allowedRoles={['student']}><StudentPortal /></PrivateRoute>} />
+              </>
+            )}
             </Routes>
           </Suspense>
         </main>
-        <Footer />
-        <WhatsAppButton />
-        <ChatBot />
+        {!isTenantHost && <Footer />}
+        {!isTenantHost && <WhatsAppButton />}
+        {!isTenantHost && <ChatBot />}
       </div>
     </BrowserRouter>
   )

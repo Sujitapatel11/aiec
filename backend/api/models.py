@@ -84,6 +84,59 @@ class ConsultancyMembership(models.Model):
         ]
 
 
+
+class ConsultancyDomain(models.Model):
+    """A hostname explicitly assigned to one active consultancy tenant."""
+    consultancy = models.ForeignKey(Consultancy, on_delete=models.CASCADE, related_name='domains')
+    domain = models.CharField(max_length=253, unique=True)
+    is_verified = models.BooleanField(default=False)
+    is_primary = models.BooleanField(default=False)
+    verification_token = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['domain']
+        constraints = [models.UniqueConstraint(
+            fields=['consultancy'], condition=models.Q(is_primary=True),
+            name='uniq_primary_domain_per_consultancy',
+        )]
+
+    def clean(self):
+        import re
+        value = (self.domain or '').strip().lower().rstrip('.')
+        pattern = r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))+'
+        if not re.fullmatch(pattern, value):
+            raise ValidationError({'domain': 'Enter a valid hostname only, without scheme, port, path, or wildcard.'})
+        self.domain = value
+
+    def save(self, *args, **kwargs):
+        self.domain = (self.domain or '').strip().lower().rstrip('.')
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+
+class ConsultancyWebsite(models.Model):
+    """Tenant-owned public website settings, separate from UrmiNexus marketing."""
+    consultancy = models.OneToOneField(Consultancy, on_delete=models.CASCADE, related_name='website')
+    tagline = models.CharField(max_length=240, blank=True)
+    logo_url = models.URLField(max_length=500, blank=True)
+    primary_color = models.CharField(max_length=7, default='#173B57')
+    accent_color = models.CharField(max_length=7, default='#D9A441')
+    contact_email = models.EmailField(blank=True)
+    contact_phone = models.CharField(max_length=40, blank=True)
+    city = models.CharField(max_length=120, blank=True)
+    content = models.JSONField(default=dict, blank=True)
+    is_published = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def clean(self):
+        import re
+        for field in ('primary_color', 'accent_color'):
+            if not re.fullmatch(r'#[0-9A-Fa-f]{6}', getattr(self, field, '') or ''):
+                raise ValidationError({field: 'Use a six-digit hex color such as #173B57.'})
+        if not isinstance(self.content, dict):
+            raise ValidationError({'content': 'Website content must be a JSON object.'})
+
 def get_default_consultancy():
     """Return the bootstrap AIEC tenant used for legacy and public intake data."""
     name = getattr(settings, 'CONSULTANCY_NAME', 'Aaradhya International Education Consultancy')

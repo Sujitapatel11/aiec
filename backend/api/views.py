@@ -2355,15 +2355,24 @@ def student_portal_me(request):
 @permission_classes([AllowAny])
 def public_video_testimonials(request):
     """
-    Public endpoint for homepage: returns only is_published=True video testimonials.
+    Public endpoint for a selected active consultancy. Tenant selection uses
+    the existing explicit public slug contract; results are always restricted
+    to that single tenant and published records only.
     """
+    consultancy = _public_consultancy_for_request(request)
+    if not consultancy:
+        return Response({'error': 'Unknown or inactive consultancy.'}, status=404)
+
     videos = VideoTestimonial.objects.filter(
-        consultancy__slug='aiec',
+        consultancy_id=consultancy.id,
         consultancy__is_active=True,
         is_published=True,
     )
     serializer = VideoTestimonialSerializer(videos, many=True)
-    return Response(serializer.data)
+    response = Response(serializer.data)
+    response['Cache-Control'] = 'public, max-age=60, s-maxage=60'
+    response['Vary'] = 'X-Consultancy-Slug'
+    return response
 
 
 @api_view(['GET'])
