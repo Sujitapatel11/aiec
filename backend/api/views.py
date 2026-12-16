@@ -2158,9 +2158,9 @@ def download_student_document(request, pk):
         response['Cache-Control'] = cache_control
         return response
 
-    if document.storage_type != 'authenticated':
+    if document.storage_type != 'authenticated' or not document.public_id:
         response = Response(
-            {'error': 'This legacy document must be migrated before secure download.'},
+            {'error': 'This document is not configured for secure delivery.'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
         response['Cache-Control'] = cache_control
