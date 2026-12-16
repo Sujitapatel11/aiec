@@ -20,6 +20,7 @@ from .models import (
     DEFAULT_CHECKLIST_TEMPLATE, _get_default_checklist,
     CounsellingNote, FollowUp, Task, Appointment, Application, ApplicationOffer,
     ApplicationTimelineEvent,
+    SecurityAuditEvent,
     ApplicationWorkflowProgress, CountryWorkflowStep,
     ApplicationDocumentRequirement, CountryDocumentTemplate
 )
@@ -97,6 +98,77 @@ def _active_tenant_membership(request):
         request.user, request.headers.get('X-Consultancy-ID')
     )
 
+
+
+
+def _write_security_audit_event(request, action, outcome, target_type='', target_id='', metadata=None):
+    """Write minimal, allowlisted audit metadata for the active tenant."""
+    membership = _active_tenant_membership(request)
+    if not membership:
+        return None
+    supplied = metadata if isinstance(metadata, dict) else {}
+    allowed = {'source', 'reason_code', 'correlation_id', 'changed_fields'}
+    safe_metadata = {}
+    for key, value in supplied.items():
+        if key not in allowed:
+            continue
+        if isinstance(value, str):
+            safe_metadata[key] = value[:128]
+        elif (
+            key == 'changed_fields'
+            and isinstance(value, list)
+            and len(value) <= 20
+            and all(isinstance(item, str) and len(item) <= 64 for item in value)
+        ):
+            safe_metadata[key] = value
+    return SecurityAuditEvent.objects.create(
+        consultancy=membership.consultancy,
+        actor=request.user if request.user.is_authenticated else None,
+        action=action,
+        target_type=target_type[:64],
+        target_id=str(target_id)[:64] if target_id is not None else '',
+        outcome=outcome,
+        metadata=safe_metadata,
+    )
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def security_audit_events(request):
+    """Tenant-scoped, paginated audit log for owners and admins only."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    events = SecurityAuditEvent.objects.filter(
+        consultancy=membership.consultancy
+    ).select_related('actor').order_by('-created_at', '-id')
+
+    action_filter = request.query_params.get('action')
+    if action_filter:
+        if len(action_filter) > 64:
+            return Response({'error': 'Invalid action filter.'}, status=400)
+        events = events.filter(action=action_filter)
+
+    from rest_framework.pagination import PageNumberPagination
+    paginator = PageNumberPagination()
+    paginator.page_size = 50
+    page = paginator.paginate_queryset(events, request)
+    results = [{
+        'id': event.pk,
+        'action': event.action,
+        'target_type': event.target_type,
+        'target_id': event.target_id,
+        'outcome': event.outcome,
+        'metadata': event.metadata,
+        'actor_id': event.actor_id,
+        'created_at': event.created_at,
+    } for event in page]
+    response = paginator.get_paginated_response(results)
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 def _has_tenant_role(request, *roles):
     membership = _active_tenant_membership(request)
