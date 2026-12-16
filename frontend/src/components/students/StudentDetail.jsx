@@ -50,6 +50,7 @@ import {
   updateApplicationOffer,
   deleteApplicationOffer,
   createApplicationTimelineEvent,
+  openStudentDocumentDownload,
 } from '../../api'
 import CounsellingNotes from '../counselling/CounsellingNotes'
 import FollowUpList from '../counselling/FollowUpList'
@@ -166,6 +167,15 @@ export default function StudentDetail({
   staffUsers = [],
 }) {
   const [activeTab, setActiveTab] = useState('overview')
+  const [documentDownloadError, setDocumentDownloadError] = useState('')
+  const handleSecureDocumentDownload = async (documentId) => {
+    setDocumentDownloadError('')
+    try {
+      await openStudentDocumentDownload(documentId)
+    } catch (error) {
+      setDocumentDownloadError(error.response?.data?.error || error.message || 'Secure document download failed.')
+    }
+  }
   const [updatingStatus, setUpdatingStatus] = useState(false)
   const [applications, setApplications] = useState(student?.applications || [])
   const [courses, setCourses] = useState([])
@@ -182,6 +192,9 @@ export default function StudentDetail({
   const [selectedApplicationDocuments, setSelectedApplicationDocuments] = useState({})
   const [linkingDocumentKey, setLinkingDocumentKey] = useState(null)
   const canManageApplicationWorkflow = isAdmin || localStorage.getItem('aiec_role') === 'staff'
+  const documentDownloadErrorNotice = documentDownloadError && (
+    <p role="alert" className="text-xs text-red-600 mt-2">{documentDownloadError}</p>
+  )
 
   const [activeOfferApp, setActiveOfferApp] = useState(null)
   const [editingOffer, setEditingOffer] = useState(null)
@@ -956,7 +969,7 @@ export default function StudentDetail({
                                         </div>
                                         {linkedDocument && (
                                           <div className="mt-2 flex flex-wrap items-center gap-2">
-                                            <span className="text-xs text-slate-500 italic">Secure download temporarily unavailable while private storage is being configured.</span>
+                                            <button type="button" onClick={() => handleSecureDocumentDownload(linkedDocument.id)} className="text-xs font-bold text-blue-700 hover:text-blue-900 underline underline-offset-2">Download securely</button>
                                             {canManageApplicationWorkflow && requirement.status !== 'verified' && (
                                               <>
                                                 <button
@@ -1117,7 +1130,7 @@ export default function StudentDetail({
 
                                 {offer.offer_document_detail && (
                                   <div className="pt-1">
-                                    <span className="text-xs text-slate-500 italic">Secure download temporarily unavailable while private storage is being configured.</span>
+                                    <button type="button" onClick={() => handleSecureDocumentDownload(offer.offer_document_detail.id)} className="text-xs font-bold text-blue-700 hover:text-blue-900 underline underline-offset-2">Download securely</button>
                                   </div>
                                 )}
                               </div>
@@ -1390,7 +1403,7 @@ export default function StudentDetail({
                         )}
                       </div>
                       <div className="flex items-center gap-2 sm:self-center flex-wrap">
-                        <span className="text-xs text-slate-500 italic">Secure download temporarily unavailable while private storage is being configured.</span>
+                        <button type="button" onClick={() => handleSecureDocumentDownload(doc.id)} className="text-xs font-bold text-blue-700 hover:text-blue-900 underline underline-offset-2">Download securely</button>
                         {doc.verification_status !== 'verified' && (
                           <button onClick={() => onVerifyDocument(doc.id, 'verified')}
                             className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 rounded-xl transition-all shadow-sm">
