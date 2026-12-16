@@ -1896,9 +1896,19 @@ def upload_student_document(request):
     # Resolve target student profile
     membership = _active_tenant_membership(request)
     is_staff_or_admin = bool(membership and membership.role in ('owner', 'admin', 'staff'))
-    student_profile = StudentProfile.objects.filter(
+    student_profiles = StudentProfile.objects.filter(
         user=request.user, consultancy__is_active=True
-    ).first()
+    )
+    requested_consultancy_id = request.headers.get('X-Consultancy-ID')
+    if requested_consultancy_id:
+        student_profiles = student_profiles.filter(consultancy_id=requested_consultancy_id)
+    student_profile_rows = list(student_profiles[:2])
+    if len(student_profile_rows) > 1:
+        return Response(
+            {'error': 'An unambiguous active student profile is required.'},
+            status=status.HTTP_409_CONFLICT,
+        )
+    student_profile = student_profile_rows[0] if student_profile_rows else None
     is_student_user = student_profile is not None
 
     if not (is_staff_or_admin or is_student_user):
