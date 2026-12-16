@@ -2010,7 +2010,7 @@ def upload_student_document(request):
     doc = StudentDocument.objects.create(
         student=student,
         document_type=document_type,
-        file_url=res['file_url'],
+        file_url='',  # Never persist a provider delivery URL for a private document.
         public_id=res['public_id'],
         storage_type=res.get('storage_type', 'legacy_public'),
         file_name=doc_file.name,
