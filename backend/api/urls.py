@@ -1,6 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from . import views
+from . import views, tenancy_views
 
 router = DefaultRouter()
 router.register('leads', views.LeadViewSet)
@@ -12,6 +12,13 @@ router.register('tasks', views.TaskViewSet)
 router.register('appointments', views.AppointmentViewSet)
 
 urlpatterns = [
+    # Multi-tenant consultancy provisioning, domains and branded websites
+    path('platform/consultancies/', tenancy_views.provision_consultancy),
+    path('tenancy/domains/', tenancy_views.manage_consultancy_domains),
+    path('tenancy/domains/<int:domain_id>/verify/', tenancy_views.verify_consultancy_domain),
+    path('tenancy/website/', tenancy_views.manage_consultancy_website),
+    path('public/consultancy-website/', tenancy_views.public_consultancy_website),
+
     path('', include(router.urls)),
     path('questionnaire/', views.submit_questionnaire),
     path('contact/', views.contact_inquiry),
