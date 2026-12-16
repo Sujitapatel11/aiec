@@ -1451,14 +1451,14 @@ def submit_urminexus_early_access(request):
     try:
         with transaction.atomic():
             UrmiNexusEarlyAccessRequest.objects.create(
-            contact_name=name,
-            consultancy_name=consultancy,
-            email=email,
-            role=role,
-            country=country,
-            message=message,
-            consented_at=timezone.now(),
-        )
+                contact_name=name,
+                consultancy_name=consultancy,
+                email=email,
+                role=role,
+                country=country,
+                message=message,
+                consented_at=timezone.now(),
+            )
     except IntegrityError:
         # Avoid disclosing whether an address is already on the list.
         return Response({'message': 'Thanks. Your interest has been received.'}, status=200)
