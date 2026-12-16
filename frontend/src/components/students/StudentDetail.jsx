@@ -956,14 +956,7 @@ export default function StudentDetail({
                                         </div>
                                         {linkedDocument && (
                                           <div className="mt-2 flex flex-wrap items-center gap-2">
-                                            <a
-                                              href={linkedDocument.file_url}
-                                              target="_blank"
-                                              rel="noreferrer"
-                                              className="font-semibold text-blue-700 underline"
-                                            >
-                                              {linkedDocument.file_name || 'View submitted document'}
-                                            </a>
+                                            <span className="text-xs text-slate-500 italic">Secure download temporarily unavailable while private storage is being configured.</span>
                                             {canManageApplicationWorkflow && requirement.status !== 'verified' && (
                                               <>
                                                 <button
@@ -1124,14 +1117,7 @@ export default function StudentDetail({
 
                                 {offer.offer_document_detail && (
                                   <div className="pt-1">
-                                    <a
-                                      href={offer.offer_document_detail.file_url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="font-bold text-blue-700 hover:underline flex items-center gap-1"
-                                    >
-                                      📄 Offer Letter ({offer.offer_document_detail.file_name})
-                                    </a>
+                                    <span className="text-xs text-slate-500 italic">Secure download temporarily unavailable while private storage is being configured.</span>
                                   </div>
                                 )}
                               </div>
@@ -1404,10 +1390,7 @@ export default function StudentDetail({
                         )}
                       </div>
                       <div className="flex items-center gap-2 sm:self-center flex-wrap">
-                        <a href={doc.file_url} target="_blank" rel="noreferrer"
-                          className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-xl border border-slate-200 transition-all">
-                          👁️ View
-                        </a>
+                        <span className="text-xs text-slate-500 italic">Secure download temporarily unavailable while private storage is being configured.</span>
                         {doc.verification_status !== 'verified' && (
                           <button onClick={() => onVerifyDocument(doc.id, 'verified')}
                             className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 rounded-xl transition-all shadow-sm">
