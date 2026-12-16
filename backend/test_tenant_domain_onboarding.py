@@ -143,3 +143,56 @@ class ConsultancyOnboardingApiTests(TestCase):
             HTTP_HOST='testserver',
         )
         self.assertEqual(response.status_code, 404)
+
+
+class VerifiedTenantOriginMiddlewareTests(TestCase):
+    def test_cors_allows_only_exact_verified_tenant_origin(self):
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+        from api.tenant_cors_middleware import VerifiedTenantCorsMiddleware
+
+        factory = RequestFactory()
+        request = factory.options('/api/public/consultancy-website/', HTTP_ORIGIN='https://tenant.example.com')
+        response = HttpResponse()
+        with patch('api.models.ConsultancyDomain.objects.filter') as query:
+            query.return_value.exists.return_value = True
+            result = VerifiedTenantCorsMiddleware(lambda req: response).process_response(request, response)
+        self.assertEqual(result['Access-Control-Allow-Origin'], 'https://tenant.example.com')
+        self.assertNotIn('Access-Control-Allow-Credentials', result)
+
+    def test_cors_rejects_untrusted_origin_and_nonstandard_port(self):
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+        from api.tenant_cors_middleware import VerifiedTenantCorsMiddleware
+
+        factory = RequestFactory()
+        middleware = VerifiedTenantCorsMiddleware(lambda req: HttpResponse())
+        for origin in ('https://evil.example.com', 'https://tenant.example.com:8443', 'javascript://tenant.example.com'):
+            with self.subTest(origin=origin):
+                request = factory.get('/', HTTP_ORIGIN=origin)
+                response = middleware.process_response(request, HttpResponse())
+                self.assertNotIn('Access-Control-Allow-Origin', response)
+
+    def test_csrf_trusts_only_verified_https_tenant_origin(self):
+        from django.test import RequestFactory
+        from api.tenant_csrf_middleware import VerifiedTenantCsrfViewMiddleware
+
+        factory = RequestFactory()
+        middleware = VerifiedTenantCsrfViewMiddleware(lambda req: None)
+        request = factory.post('/', secure=True, HTTP_ORIGIN='https://tenant.example.com')
+        with patch('api.models.ConsultancyDomain.objects.filter') as query:
+            query.return_value.exists.return_value = True
+            self.assertTrue(middleware._origin_verified(request))
+
+    def test_csrf_rejects_untrusted_and_http_tenant_origin(self):
+        from django.test import RequestFactory
+        from api.tenant_csrf_middleware import VerifiedTenantCsrfViewMiddleware
+
+        factory = RequestFactory()
+        middleware = VerifiedTenantCsrfViewMiddleware(lambda req: None)
+        for origin in ('https://evil.example.com', 'http://tenant.example.com', 'https://tenant.example.com:8443'):
+            with self.subTest(origin=origin):
+                request = factory.post('/', secure=True, HTTP_ORIGIN=origin)
+                with patch('api.models.ConsultancyDomain.objects.filter') as query:
+                    query.return_value.exists.return_value = False
+                    self.assertFalse(middleware._origin_verified(request))
