@@ -182,9 +182,8 @@ if AUTH_TOKEN_TTL_SECONDS <= 0:
     raise RuntimeError('AUTH_TOKEN_TTL_SECONDS must be a positive integer.')
 
 REDIS_URL = os.getenv('REDIS_URL', '').strip()
-if not DEBUG and not REDIS_URL:
-    raise RuntimeError('REDIS_URL is required in production for shared throttling/cache state.')
 if REDIS_URL:
+    # Use Redis when an explicitly provisioned shared instance is available.
     CACHES = {
         'default': {
             'BACKEND': 'django.core.cache.backends.redis.RedisCache',
@@ -192,6 +191,17 @@ if REDIS_URL:
             'TIMEOUT': 300,
         }
     }
+elif not DEBUG:
+    # Zero-cost private-beta fallback: shared database cache, not per-process
+    # LocMemCache. The deployment build creates this table after migrations.
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+            'LOCATION': 'django_cache',
+            'TIMEOUT': 300,
+        }
+    }
+# DEBUG=True keeps Django's local-memory cache for isolated development.
 
 if not DEBUG:
     SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'true').strip().lower() == 'true'
