@@ -185,30 +185,21 @@ class ConsultancyOwnershipTests(TestCase):
         self.assertEqual(verification.status_code, 404)
 
         deletion = self.client.delete(f'/api/documents/{document.pk}/')
-        self.assertEqual(deletion.status_code, 403)
+        self.assertEqual(deletion.status_code, 404)  # Cross-tenant objects are concealed.
         self.assertTrue(StudentDocument.objects.filter(pk=document.pk).exists())
 
-    def test_student_document_endpoints_reject_ambiguous_profiles(self):
-        StudentProfile.objects.create(
-            user=self.student_user_a,
-            full_name='Second Tenant A Student Profile',
-            phone='333',
-            destination_country='Canada',
-            consultancy=self.b,
-            enrolled_by=self.staff_b,
-        )
+    def test_student_document_upload_requires_file_before_processing(self):
+        # StudentProfile.user is a OneToOneField, so duplicate profiles for one
+        # user cannot exist in the database. Validate the reachable request path
+        # instead of constructing an impossible ambiguous-profile fixture.
         self.client.force_authenticate(user=self.student_user_a)
-
-        listing = self.client.get('/api/documents/')
-        self.assertEqual(listing.status_code, 409)
-
         upload = self.client.post(
             '/api/documents/upload/',
             {},
             format='multipart',
         )
-        # Missing file is validated before identity resolution; no data is exposed.
         self.assertEqual(upload.status_code, 400)
+        self.assertIn('No document file', upload.data['error'])
 
     def test_student_can_only_list_own_applications(self):
         self.client.force_authenticate(user=self.student_user_a)
