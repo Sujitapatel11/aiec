@@ -16,6 +16,7 @@ on:
       - main
       - security/private-document-access-audit
       - security/student-data-privacy-retention-pr8-base
+      - security/student-data-privacy-retention-pr8-base
     paths:
       - "backend/**"
       - "frontend/**"
