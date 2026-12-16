@@ -19,7 +19,7 @@ import csv
 import io
 
 from .models import (
-    Lead, LeadActivity, Questionnaire, Country, Course, ConsultancyMembership,
+    Lead, LeadActivity, Questionnaire, Country, Course, Consultancy, ConsultancyMembership,
     StudentProfile, ProcessStep, Payment, VideoTestimonial, StudentDocument,
     DEFAULT_CHECKLIST_TEMPLATE, _get_default_checklist,
     CounsellingNote, FollowUp, Task, Appointment, Application, ApplicationOffer,
@@ -1048,12 +1048,24 @@ def profile_recommend(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+def _public_consultancy_for_request(request):
+    """Resolve public intake tenant by slug; legacy traffic stays on AIEC."""
+    slug = request.headers.get('X-Consultancy-Slug') or request.query_params.get('consultancy') or 'aiec'
+    if not isinstance(slug, str) or not re.fullmatch(r'[a-z0-9-]{1,80}', slug):
+        return None
+    return Consultancy.objects.filter(slug=slug, is_active=True).first()
+
+
 def capture_lead(request):
     serializer = LeadCaptureSerializer(data=request.data)
     if not serializer.is_valid():
         return Response({'error': 'Invalid input', 'details': serializer.errors}, status=400)
     data = serializer.validated_data
+    consultancy = _public_consultancy_for_request(request)
+    if not consultancy:
+        return Response({'error': 'Unknown or inactive consultancy.'}, status=404)
     lead, created = Lead.objects.update_or_create(
+        consultancy=consultancy,
         email=data['email'],
         defaults={
             'name':                 data['name'],
@@ -1133,7 +1145,11 @@ def chat_counsellor(request):
         email = collected.get('email', '')
         phone = collected.get('phone', '')
         if email:
+            consultancy = _public_consultancy_for_request(request)
+            if not consultancy:
+                return Response({'error': 'Unknown or inactive consultancy.'}, status=404)
             Lead.objects.update_or_create(
+                consultancy=consultancy,
                 email=email,
                 defaults={
                     'name':   name,
