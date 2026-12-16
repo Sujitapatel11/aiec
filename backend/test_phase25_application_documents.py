@@ -249,6 +249,12 @@ class ApplicationDocumentChecklistTests(TestCase):
         self.assertEqual(passport['status'], 'submitted')
         self.assertEqual(passport['document']['id'], document.id)
         self.assertEqual(passport['document']['verification_status'], 'pending')
+        self.assertNotIn('file_url', passport['document'])
+        self.assertNotIn('public_id', passport['document'])
+        self.assertIn(
+            f"/api/documents/{document.id}/download/",
+            passport['document']['download_url'],
+        )
 
     def test_verified_status_is_derived_from_linked_student_document(self):
         document = self.make_document(status='verified')
