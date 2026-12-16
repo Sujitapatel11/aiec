@@ -2239,8 +2239,16 @@ def delete_student_document(request, pk):
     except StudentDocument.DoesNotExist:
         return Response({'error': 'Student document record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
+    # Never remove the database record when provider identity is missing:
+    # the remote object may still exist and cannot be safely addressed.
+    if not doc.public_id:
+        return Response(
+            {'error': 'Document storage identity is missing. The record was retained for reconciliation.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
     # Do not delete the database record if storage deletion cannot be confirmed.
-    if doc.public_id and not delete_document_from_cloudinary(
+    if not delete_document_from_cloudinary(
         doc.public_id,
         storage_type=doc.storage_type,
     ):
