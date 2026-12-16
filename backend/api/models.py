@@ -830,6 +830,11 @@ class StudentDocument(models.Model):
     document_type = models.CharField(max_length=100, choices=DOCUMENT_TYPES, default='Other')
     file_url = models.URLField(max_length=500)
     public_id = models.CharField(max_length=200, blank=True, default='')
+    storage_type = models.CharField(
+        max_length=20,
+        choices=[('legacy_public', 'Legacy public'), ('authenticated', 'Authenticated')],
+        default='legacy_public',
+    )
     file_name = models.CharField(max_length=255, blank=True, default='')
     uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='uploaded_documents')
     uploaded_at = models.DateTimeField(auto_now_add=True)
