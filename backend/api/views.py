@@ -2,7 +2,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes, action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.authtoken.models import Token
 from django.contrib.auth import authenticate
 from django.utils import timezone
@@ -10,7 +10,7 @@ from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
 from datetime import timedelta
 from django.db.models import Count, Q
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from django.http import HttpResponse
 from django.utils import timezone
 import secrets
@@ -19,6 +19,10 @@ import threading
 import re
 import csv
 import io
+
+class UrmiNexusEarlyAccessThrottle(AnonRateThrottle):
+    scope = 'urminexus_early_access'
+
 
 from .models import (
     Lead, LeadActivity, Questionnaire, Country, Course, Consultancy, ConsultancyMembership,
@@ -1416,10 +1420,9 @@ def contact_inquiry(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
-@throttle_classes([ScopedRateThrottle])
+@throttle_classes([UrmiNexusEarlyAccessThrottle])
 def submit_urminexus_early_access(request):
     """Collect limited business contact details for the UrmiNexus beta waitlist."""
-    request.throttle_scope = 'urminexus_early_access'
     data = request.data
     # Honeypot: bots receive a generic success response; no record is created.
     if str(data.get('website', '')).strip():
@@ -1455,12 +1458,9 @@ def submit_urminexus_early_access(request):
             message=message,
             consented_at=timezone.now(),
         )
-    except Exception as exc:
-        from django.db import IntegrityError
-        if isinstance(exc, IntegrityError):
-            # Avoid disclosing whether an address is already on the list.
-            return Response({'message': 'Thanks. Your interest has been received.'}, status=200)
-        raise
+    except IntegrityError:
+        # Avoid disclosing whether an address is already on the list.
+        return Response({'message': 'Thanks. Your interest has been received.'}, status=200)
 
     return Response({'message': 'Thanks. Your interest has been received.'}, status=201)
 
