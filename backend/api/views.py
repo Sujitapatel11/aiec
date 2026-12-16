@@ -9,11 +9,14 @@ from django.utils import timezone
 from datetime import timedelta
 from django.db.models import Count, Q
 from django.db import transaction
+from django.http import HttpResponse
 from django.utils import timezone
 import secrets
 import os
 import threading
 import re
+import csv
+import io
 
 from .models import (
     Lead, LeadActivity, Questionnaire, Country, Course, ConsultancyMembership,
@@ -1446,6 +1449,110 @@ def manage_students(request):
         'page_size': page_size,
         'results': serializer.data,
     })
+
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def export_student_data(request, pk):
+    """Generate a minimized CSV export for the student or authorized tenant staff."""
+    try:
+        student = StudentProfile.objects.select_related(
+            'user', 'consultancy'
+        ).get(pk=pk)
+    except StudentProfile.DoesNotExist:
+        return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    membership = _active_tenant_membership(request)
+    is_student_owner = student.user_id == request.user.id
+    is_tenant_admin = bool(
+        membership
+        and membership.consultancy_id == student.consultancy_id
+        and membership.role in ('owner', 'admin')
+    )
+    is_assigned_staff = bool(
+        membership
+        and membership.consultancy_id == student.consultancy_id
+        and membership.role == 'staff'
+        and (
+            student.enrolled_by_id == request.user.id
+            or student.lead and student.lead.assigned_to_id == request.user.id
+        )
+    )
+    if not (is_student_owner or is_tenant_admin or is_assigned_staff):
+        return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    application_qs = student.applications.order_by('id')
+    if application_qs.count() > 500:
+        if membership:
+            _write_security_audit_event(
+                request, action='student.data.export', outcome='failure',
+                target_type='student', target_id=student.pk,
+                metadata={'reason_code': 'export_record_limit_exceeded'},
+            )
+        else:
+            SecurityAuditEvent.objects.create(
+                consultancy=student.consultancy, actor=request.user,
+                action='student.data.export', target_type='student',
+                target_id=str(student.pk), outcome='failure',
+                metadata={'reason_code': 'export_record_limit_exceeded'},
+            )
+        return Response({'error': 'Export exceeds the supported application limit.'}, status=413)
+
+    output = io.StringIO(newline='')
+    writer = csv.writer(output)
+    writer.writerow([
+        'record_type', 'student_id', 'full_name', 'email', 'phone',
+        'destination_country', 'enrollment_date', 'student_status',
+        'university_name', 'course_name', 'application_country',
+        'application_status', 'intake', 'applied_date', 'deadline',
+    ])
+    applications = list(application_qs.values(
+        'university_name', 'course_name', 'country_name', 'status',
+        'intake', 'applied_date', 'deadline',
+    ))
+    base = [
+        student.student_id or '', student.full_name, student.user.email,
+        student.phone, student.destination_country, student.enrollment_date.isoformat(),
+        student.status,
+    ]
+    if applications:
+        for application in applications:
+            writer.writerow([
+                'application' if application else 'student', *base,
+                application['university_name'], application['course_name'],
+                application['country_name'], application['status'],
+                application['intake'],
+                application['applied_date'].isoformat() if application['applied_date'] else '',
+                application['deadline'].isoformat() if application['deadline'] else '',
+            ])
+    else:
+        writer.writerow(['student', *base, '', '', '', '', '', '', ''])
+
+    if membership:
+        _write_security_audit_event(
+            request, action='student.data.export', outcome='success',
+            target_type='student', target_id=student.pk,
+            metadata={'source': 'authorized_tenant_export'},
+        )
+    else:
+        SecurityAuditEvent.objects.create(
+            consultancy=student.consultancy,
+            actor=request.user,
+            action='student.data.export',
+            target_type='student',
+            target_id=str(student.pk),
+            outcome='success',
+            metadata={'source': 'student_self_service'},
+        )
+
+    response = HttpResponse(output.getvalue(), content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="student-{student.pk}-data.csv"'
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
 
 
 @api_view(['GET', 'PATCH', 'DELETE'])
