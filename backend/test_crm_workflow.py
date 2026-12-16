@@ -135,15 +135,12 @@ class CRMWorkflowTests(TestCase):
         Lead.objects.create(
             name='Lead 1', email='l1@test.com', phone='111',
             status='new', recommended_country='Canada', course_interest='Data Science', assigned_to=self.staff1)
-        )
         Lead.objects.create(
             name='Lead 2', email='l2@test.com', phone='222',
             status='contacted', recommended_country='Australia', course_interest='Business', assigned_to=self.staff1)
-        )
         Lead.objects.create(
             name='Lead 3', email='l3@test.com', phone='333',
             status='new', recommended_country='Canada', course_interest='Cyber Security', assigned_to=self.staff1)
-        )
         self.authenticate(self.staff1)
 
         url = '/api/leads/?status=new&country=Canada&course=Data%20Science'
