@@ -1505,6 +1505,14 @@ def manage_student_detail(request, pk):
     if request.method == 'DELETE':
         # DELETE IS ADMIN ONLY (least-privilege rule)
         if membership.role not in ('owner', 'admin'):
+            _write_security_audit_event(
+                request,
+                action='student.record.delete',
+                outcome='denied',
+                target_type='student',
+                target_id=student.pk,
+                metadata={'reason_code': 'insufficient_role'},
+            )
             return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
         user = student.user
