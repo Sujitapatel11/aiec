@@ -12,6 +12,7 @@ router.register('tasks', views.TaskViewSet)
 router.register('appointments', views.AppointmentViewSet)
 
 urlpatterns = [
+    path('security/audit-events/', views.security_audit_events),
     path('', include(router.urls)),
     path('questionnaire/', views.submit_questionnaire),
     path('contact/', views.contact_inquiry),
