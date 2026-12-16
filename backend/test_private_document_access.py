@@ -8,6 +8,7 @@ django.setup()
 from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
+from unittest.mock import patch
 
 from api.models import Consultancy, ConsultancyMembership, StudentDocument, StudentProfile
 from api.serializers import StudentDocumentSerializer
@@ -99,3 +100,45 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.client.force_authenticate(user=self.admin)
         response = self.client.get(f"/api/documents/{self.document.pk}/download/")
         self.assertEqual(response.status_code, 503)
+
+    def test_legacy_document_is_never_redirected_to_its_stored_url(self):
+        self.client.force_authenticate(user=self.student_user)
+        response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("Location", response)
+        self.assertNotIn("storage.example.test", str(response.data))
+
+    def test_authenticated_document_gets_short_lived_signed_download_url(self):
+        self.document.storage_type = "authenticated"
+        self.document.save(update_fields=["storage_type"])
+        self.client.force_authenticate(user=self.student_user)
+        with patch(
+            "api.cloudinary_service.generate_private_document_download_url",
+            return_value="https://api.cloudinary.com/signed/temporary-download",
+        ) as generate:
+            response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["download_url"], "https://api.cloudinary.com/signed/temporary-download")
+        self.assertEqual(response.data["expires_in_seconds"], 300)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        generate.assert_called_once_with(
+            self.document.public_id,
+            self.document.file_name,
+            expires_in_seconds=300,
+        )
+
+    def test_authenticated_download_provider_failure_fails_closed(self):
+        self.document.storage_type = "authenticated"
+        self.document.save(update_fields=["storage_type"])
+        self.client.force_authenticate(user=self.student_user)
+        with patch(
+            "api.cloudinary_service.generate_private_document_download_url",
+            side_effect=RuntimeError("provider unavailable"),
+        ):
+            response = self.client.get(f"/api/documents/{self.document.pk}/download/")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("download_url", response.data)
+        self.assertIn("no-store", response["Cache-Control"])
