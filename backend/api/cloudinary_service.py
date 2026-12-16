@@ -75,7 +75,7 @@ def delete_video_from_cloudinary(public_id):
 def upload_document_to_cloudinary(file_obj, folder="aiec/student_documents"):
     """
     Uploads a student document (PDF, JPG, PNG) to Cloudinary.
-    Returns dict with file_url and public_id.
+    Returns private storage metadata only; provider delivery URLs are never exposed.
     Raises ValueError if Cloudinary is not configured.
     """
     if not is_cloudinary_configured():
@@ -95,11 +95,9 @@ def upload_document_to_cloudinary(file_obj, folder="aiec/student_documents"):
         overwrite=False,
     )
 
-    file_url = response.get('secure_url') or response.get('url')
     public_id = response.get('public_id', '')
 
     return {
-        'file_url': file_url,
         'public_id': public_id,
         'storage_type': 'authenticated',
     }
