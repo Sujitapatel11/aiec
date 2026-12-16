@@ -237,18 +237,6 @@ def review_student_retention_request(request, request_id):
     if not membership or membership.role not in ('owner', 'admin'):
         return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
 
-    try:
-        row = StudentDataRetentionRequest.objects.select_related('student').get(
-            pk=request_id, consultancy=membership.consultancy
-        )
-    except StudentDataRetentionRequest.DoesNotExist:
-        return Response({'error': 'Retention request not found.'}, status=404)
-
-    if row.status != 'pending':
-        return Response({'error': 'Only pending requests can be reviewed.'}, status=409)
-    if row.requested_by_id == request.user.id:
-        return Response({'error': 'The requester cannot review their own request.'}, status=403)
-
     decision = request.data.get('decision')
     note = request.data.get('review_note', '')
     if decision not in ('approved', 'rejected', 'on_hold'):
@@ -256,20 +244,33 @@ def review_student_retention_request(request, request_id):
     if not isinstance(note, str) or len(note.strip()) < 5 or len(note) > 1000:
         return Response({'error': 'A review note between 5 and 1000 characters is required.'}, status=400)
 
-    row.status = decision
-    row.reviewed_by = request.user
-    row.review_note = note.strip()
-    row.reviewed_at = timezone.now()
-    row.save(update_fields=['status', 'reviewed_by', 'review_note', 'reviewed_at', 'updated_at'])
-    SecurityAuditEvent.objects.create(
-        consultancy=membership.consultancy,
-        actor=request.user,
-        action='student.retention.review',
-        target_type='student',
-        target_id=str(row.student_id),
-        outcome='success' if decision in ('approved', 'rejected') else 'denied',
-        metadata={'reason_code': f'retention_request_{decision}'},
-    )
+    try:
+        with transaction.atomic():
+            row = StudentDataRetentionRequest.objects.select_for_update().get(
+                pk=request_id, consultancy=membership.consultancy
+            )
+            if row.status != 'pending':
+                return Response({'error': 'Only pending requests can be reviewed.'}, status=409)
+            if row.requested_by_id == request.user.id:
+                return Response({'error': 'The requester cannot review their own request.'}, status=403)
+
+            row.status = decision
+            row.reviewed_by = request.user
+            row.review_note = note.strip()
+            row.reviewed_at = timezone.now()
+            row.save(update_fields=['status', 'reviewed_by', 'review_note', 'reviewed_at', 'updated_at'])
+            SecurityAuditEvent.objects.create(
+                consultancy=membership.consultancy,
+                actor=request.user,
+                action='student.retention.review',
+                target_type='student',
+                target_id=str(row.student_id),
+                outcome='success' if decision in ('approved', 'rejected') else 'denied',
+                metadata={'reason_code': f'retention_request_{decision}'},
+            )
+    except StudentDataRetentionRequest.DoesNotExist:
+        return Response({'error': 'Retention request not found.'}, status=404)
+
     response = Response({
         'id': row.pk,
         'student_id': row.student_id,
