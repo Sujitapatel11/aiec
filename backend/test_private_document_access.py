@@ -58,6 +58,42 @@ class PrivateStudentDocumentAccessTests(TestCase):
             uploaded_by=self.student_user,
         )
 
+
+    def test_student_profile_update_creates_minimal_audit_event(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.patch(
+            f"/api/students/{self.student.pk}/",
+            {"phone": "9800000099", "notes": "Updated by test"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        event = SecurityAuditEvent.objects.get(action="student.profile.update")
+        self.assertEqual(event.consultancy_id, self.consultancy.id)
+        self.assertEqual(event.actor_id, self.staff.id)
+        self.assertEqual(event.target_id, str(self.student.pk))
+        self.assertEqual(set(event.metadata["changed_fields"]), {"phone", "notes"})
+
+    def test_staff_student_delete_is_denied_and_audited(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.delete(f"/api/students/{self.student.pk}/")
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(StudentProfile.objects.filter(pk=self.student.pk).exists())
+        event = SecurityAuditEvent.objects.get(action="student.record.delete")
+        self.assertEqual(event.outcome, "denied")
+        self.assertEqual(event.metadata, {"reason_code": "insufficient_role"})
+
+    def test_admin_student_delete_records_audit_event_before_cascade(self):
+        self.client.force_authenticate(user=self.admin)
+        student_id = self.student.pk
+        response = self.client.delete(f"/api/students/{student_id}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(StudentProfile.objects.filter(pk=student_id).exists())
+        event = SecurityAuditEvent.objects.get(action="student.record.delete")
+        self.assertEqual(event.outcome, "success")
+        self.assertEqual(event.target_id, str(student_id))
+        # User deletion sets the audit actor to NULL; event remains retained.
+        self.assertIsNone(event.actor_id)
+
     def test_document_serializer_never_returns_storage_url_or_provider_id(self):
         data = StudentDocumentSerializer(self.document).data
         self.assertNotIn("file_url", data)
