@@ -151,6 +151,8 @@ jobs:
       - name: Verify PostgreSQL-backed shared cache read/write
         run: |
           python - <<'PY'
+          import os
+          os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'aiec.settings')
           import django
           django.setup()
           from django.core.cache import cache
