@@ -10,8 +10,15 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 from unittest.mock import patch
 
-from api.models import Consultancy, ConsultancyMembership, StudentDocument, StudentProfile
-from api.serializers import StudentDocumentSerializer
+from api.models import (
+    Application, ApplicationDocumentRequirement, ApplicationOffer, Consultancy,
+    ConsultancyMembership, Country, CountryDocumentRequirement,
+    CountryDocumentTemplate, StudentDocument, StudentProfile,
+)
+from api.serializers import (
+    ApplicationDocumentRequirementSerializer, ApplicationOfferSerializer,
+    StudentDocumentSerializer,
+)
 from test_tenancy_helpers import attach_test_membership
 
 
@@ -57,6 +64,54 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.assertNotIn("public_id", data)
         self.assertIn("download_url", data)
         self.assertIn(f"/api/documents/{self.document.pk}/download/", data["download_url"])
+
+    def test_application_checklist_serializer_never_returns_provider_storage_details(self):
+        country = Country.objects.create(name="Canada", code="CA", description="Test country")
+        template = CountryDocumentTemplate.objects.create(country=country, name="Canada checklist")
+        requirement_template = CountryDocumentRequirement.objects.create(
+            template=template,
+            document_type="Passport",
+            label="Passport",
+            order=1,
+        )
+        application = Application.objects.create(
+            student=self.student,
+            university_name="Test University",
+            course_name="Computer Science",
+            country=country,
+            country_name="Canada",
+        )
+        requirement = ApplicationDocumentRequirement.objects.create(
+            application=application,
+            template=template,
+            template_requirement=requirement_template,
+            document_type="Passport",
+            label="Passport",
+            order=1,
+            student_document=self.document,
+        )
+
+        data = ApplicationDocumentRequirementSerializer(requirement).data
+        self.assertNotIn("file_url", data["document"])
+        self.assertNotIn("public_id", data["document"])
+        self.assertIn(f"/api/documents/{self.document.pk}/download/", data["document"]["download_url"])
+
+    def test_offer_serializer_never_returns_provider_storage_details(self):
+        application = Application.objects.create(
+            student=self.student,
+            university_name="Test University",
+            course_name="Computer Science",
+        )
+        offer = ApplicationOffer.objects.create(
+            application=application,
+            offer_document=self.document,
+        )
+
+        data = ApplicationOfferSerializer(offer).data
+        self.assertNotIn("file_url", data["offer_document_detail"])
+        self.assertNotIn("public_id", data["offer_document_detail"])
+        self.assertIn(f"/api/documents/{self.document.pk}/download/", data["offer_document_detail"]["download_url"])
+        self.assertNotIn("https://storage.example.test", str(data))
 
     def test_unauthenticated_download_is_denied(self):
         response = self.client.get(f"/api/documents/{self.document.pk}/download/")
