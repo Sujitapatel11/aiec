@@ -1,11 +1,11 @@
 from django.db import DatabaseError
+from django.http.request import split_domain_port
 
 
 class VerifiedConsultancyHostMiddleware:
     """
-    Permit a custom Host only when it is an exact, verified, active tenant domain.
-    Existing ALLOWED_HOSTS rules continue to govern every other hostname.
-    Place this immediately before CommonMiddleware.
+    Allow a custom hostname only after an exact verified-domain lookup.
+    Malformed authorities and non-standard ports are never trusted.
     """
 
     def __init__(self, get_response):
@@ -13,21 +13,29 @@ class VerifiedConsultancyHostMiddleware:
 
     def __call__(self, request):
         raw_host = request.META.get('HTTP_HOST', '')
-        hostname = raw_host.rsplit(':', 1)[0].strip('.').lower()
-        if hostname:
+        domain, port = split_domain_port(raw_host)
+        domain = (domain or '').lower().rstrip('.')
+
+        # Custom tenant domains are served on the platform's standard HTTP(S)
+        # ports. Never accept arbitrary authority suffixes or malformed ports.
+        if domain and port in (None, '80', '443'):
             try:
                 from .models import ConsultancyDomain
                 allowed = ConsultancyDomain.objects.filter(
-                    domain=hostname,
+                    domain=domain,
                     is_verified=True,
                     is_primary=True,
                     consultancy__is_active=True,
                 ).exists()
             except DatabaseError:
                 allowed = False
+
             if allowed:
-                # CommonMiddleware and downstream Django code call get_host().
-                # Override only after exact DB verification, never from a slug
-                # or query parameter.
-                request.get_host = lambda: raw_host
+                # Django's ALLOWED_HOSTS is static, while verified tenant
+                # domains are dynamic. Override get_host only after the exact
+                # database ownership check; expose the normalized hostname,
+                # not an untrusted raw authority string.
+                request.META['HTTP_HOST'] = domain
+                request.get_host = lambda: domain
+
         return self.get_response(request)
