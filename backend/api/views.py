@@ -2204,12 +2204,17 @@ def delete_student_document(request, pk):
     except StudentDocument.DoesNotExist:
         return Response({'error': 'Student document record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    # Delete asset from Cloudinary
-    delete_document_from_cloudinary(doc.public_id)
+    # Do not delete the database record if storage deletion cannot be confirmed.
+    if doc.public_id and not delete_document_from_cloudinary(
+        doc.public_id,
+        storage_type=doc.storage_type,
+    ):
+        return Response(
+            {'error': 'Document storage deletion could not be confirmed. The record was retained.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
 
-    # Delete DB record
     doc.delete()
-
     return Response({'message': 'Student document deleted successfully.'})
 
 
