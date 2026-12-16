@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.authtoken.models import Token
 
-from api.models import Consultancy, ConsultancyMembership, Lead, StudentProfile, Application
+from api.models import Consultancy, ConsultancyMembership, Lead, StudentProfile, Application, StudentDocument
 from api.tenancy import get_active_consultancy_for_user, get_active_membership_for_user
 
 
@@ -159,6 +159,56 @@ class ConsultancyOwnershipTests(TestCase):
 
         self.assertEqual(response.status_code, 401)
         self.assertFalse(Token.objects.filter(pk=token.pk).exists())
+
+    def test_staff_cannot_read_or_modify_documents_from_another_tenant(self):
+        document = StudentDocument.objects.create(
+            student=self.student_b,
+            document_type='Passport',
+            file_url='https://example.test/private/passport.pdf',
+            public_id='tenant-b/passport',
+            file_name='passport.pdf',
+            uploaded_by=self.staff_b,
+        )
+        self.client.force_authenticate(user=self.staff_a)
+
+        listing = self.client.get(
+            '/api/documents/',
+            {'student_id': self.student_b.pk},
+        )
+        self.assertEqual(listing.status_code, 404)
+
+        verification = self.client.patch(
+            f'/api/documents/{document.pk}/status/',
+            {'verification_status': 'verified'},
+            format='json',
+        )
+        self.assertEqual(verification.status_code, 404)
+
+        deletion = self.client.delete(f'/api/documents/{document.pk}/')
+        self.assertEqual(deletion.status_code, 403)
+        self.assertTrue(StudentDocument.objects.filter(pk=document.pk).exists())
+
+    def test_student_document_endpoints_reject_ambiguous_profiles(self):
+        StudentProfile.objects.create(
+            user=self.student_user_a,
+            full_name='Second Tenant A Student Profile',
+            phone='333',
+            destination_country='Canada',
+            consultancy=self.b,
+            enrolled_by=self.staff_b,
+        )
+        self.client.force_authenticate(user=self.student_user_a)
+
+        listing = self.client.get('/api/documents/')
+        self.assertEqual(listing.status_code, 409)
+
+        upload = self.client.post(
+            '/api/documents/upload/',
+            {},
+            format='multipart',
+        )
+        # Missing file is validated before identity resolution; no data is exposed.
+        self.assertEqual(upload.status_code, 400)
 
     def test_student_can_only_list_own_applications(self):
         self.client.force_authenticate(user=self.student_user_a)
