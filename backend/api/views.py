@@ -24,7 +24,7 @@ from .models import (
     DEFAULT_CHECKLIST_TEMPLATE, _get_default_checklist,
     CounsellingNote, FollowUp, Task, Appointment, Application, ApplicationOffer,
     ApplicationTimelineEvent,
-    SecurityAuditEvent, StudentDataRetentionRequest,
+    SecurityAuditEvent, StudentDataRetentionRequest, StudentDataLegalHold,
     ApplicationWorkflowProgress, CountryWorkflowStep,
     ApplicationDocumentRequirement, CountryDocumentTemplate
 )
@@ -254,6 +254,19 @@ def review_student_retention_request(request, request_id):
             if row.requested_by_id == request.user.id:
                 return Response({'error': 'The requester cannot review their own request.'}, status=403)
 
+            if StudentDataLegalHold.objects.filter(student=row.student, active=True).exists():
+                SecurityAuditEvent.objects.create(
+                    consultancy=membership.consultancy,
+                    actor=request.user,
+                    action='student.retention.review',
+                    target_type='student',
+                    target_id=str(row.student_id),
+                    outcome='denied',
+                    metadata={'reason_code': 'active_legal_hold_blocks_retention'},
+                )
+                return Response({'error': 'An active legal hold blocks retention processing.'}, status=409)
+
+
             row.status = decision
             row.reviewed_by = request.user
             row.review_note = note.strip()
@@ -280,6 +293,134 @@ def review_student_retention_request(request, request_id):
             'Approved for controlled processing only; no deletion was performed.'
             if decision == 'approved' else 'Retention request review recorded.'
         ),
+    })
+    response['Cache-Control'] = 'no-store, private'
+    return response
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def place_student_legal_hold(request, student_id):
+    """Place a tenant-scoped legal hold; only consultancy owners/admins may do so."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    reason = request.data.get('reason', '')
+    if not isinstance(reason, str) or len(reason.strip()) < 10 or len(reason) > 1000:
+        return Response({'error': 'Provide a legal-hold reason between 10 and 1000 characters.'}, status=400)
+
+    try:
+        with transaction.atomic():
+            student = StudentProfile.objects.select_for_update().get(
+                pk=student_id, consultancy=membership.consultancy
+            )
+            if StudentDataLegalHold.objects.filter(student=student, active=True).exists():
+                return Response({'error': 'An active legal hold already exists.'}, status=409)
+            hold = StudentDataLegalHold.objects.create(
+                consultancy=membership.consultancy,
+                student=student,
+                reason=reason.strip(),
+                placed_by=request.user,
+            )
+            SecurityAuditEvent.objects.create(
+                consultancy=membership.consultancy,
+                actor=request.user,
+                action='student.legal_hold.place',
+                target_type='student',
+                target_id=str(student.pk),
+                outcome='success',
+                metadata={'reason_code': 'student_legal_hold_placed'},
+            )
+    except StudentProfile.DoesNotExist:
+        return Response({'error': 'Student record not found.'}, status=404)
+    except IntegrityError:
+        return Response({'error': 'An active legal hold already exists.'}, status=409)
+
+    response = Response({
+        'id': hold.pk, 'student_id': student.pk, 'active': hold.active,
+        'placed_at': hold.placed_at,
+        'message': 'Legal hold placed. Retention processing must remain blocked.',
+    }, status=201)
+    response['Cache-Control'] = 'no-store, private'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def list_student_legal_holds(request):
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    rows = StudentDataLegalHold.objects.filter(
+        consultancy=membership.consultancy
+    ).select_related('student', 'placed_by', 'released_by')
+    active_filter = request.query_params.get('active')
+    if active_filter is not None:
+        if active_filter not in ('true', 'false'):
+            return Response({'error': 'active must be true or false.'}, status=400)
+        rows = rows.filter(active=(active_filter == 'true'))
+
+    from rest_framework.pagination import PageNumberPagination
+    paginator = PageNumberPagination()
+    paginator.page_size = 50
+    page = paginator.paginate_queryset(rows, request)
+    data = [{
+        'id': row.pk, 'student_id': row.student_id,
+        'student_name': row.student.full_name, 'reason': row.reason,
+        'active': row.active, 'placed_by_id': row.placed_by_id,
+        'placed_at': row.placed_at, 'released_by_id': row.released_by_id,
+        'release_reason': row.release_reason, 'released_at': row.released_at,
+    } for row in page]
+    response = paginator.get_paginated_response(data)
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    return response
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def release_student_legal_hold(request, hold_id):
+    """Release a hold with a required reason; never purges or changes student data."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    reason = request.data.get('release_reason', '')
+    if not isinstance(reason, str) or len(reason.strip()) < 10 or len(reason) > 1000:
+        return Response({'error': 'Provide a release reason between 10 and 1000 characters.'}, status=400)
+
+    try:
+        with transaction.atomic():
+            hold = StudentDataLegalHold.objects.select_for_update().get(
+                pk=hold_id, consultancy=membership.consultancy
+            )
+            if not hold.active:
+                return Response({'error': 'This legal hold has already been released.'}, status=409)
+            hold.active = False
+            hold.released_by = request.user
+            hold.release_reason = reason.strip()
+            hold.released_at = timezone.now()
+            hold.save(update_fields=[
+                'active', 'released_by', 'release_reason', 'released_at'
+            ])
+            SecurityAuditEvent.objects.create(
+                consultancy=membership.consultancy,
+                actor=request.user,
+                action='student.legal_hold.release',
+                target_type='student',
+                target_id=str(hold.student_id),
+                outcome='success',
+                metadata={'reason_code': 'student_legal_hold_released'},
+            )
+    except StudentDataLegalHold.DoesNotExist:
+        return Response({'error': 'Legal hold not found.'}, status=404)
+
+    response = Response({
+        'id': hold.pk, 'student_id': hold.student_id, 'active': hold.active,
+        'released_at': hold.released_at,
+        'message': 'Legal hold released. No student data was deleted.',
     })
     response['Cache-Control'] = 'no-store, private'
     return response
