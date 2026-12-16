@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.authtoken.models import Token
 
-from api.models import (Consultancy, ConsultancyMembership, Lead, StudentProfile, Application, StudentDocument, CounsellingNote, FollowUp, Task, Appointment, StudentDataRetentionRequest)
+from api.models import (Consultancy, ConsultancyMembership, Lead, StudentProfile, Application, StudentDocument, CounsellingNote, FollowUp, Task, Appointment, StudentDataRetentionRequest, StudentDataLegalHold)
 from api.tenancy import get_active_consultancy_for_user, get_active_membership_for_user
 
 
@@ -340,6 +340,98 @@ class ConsultancyOwnershipTests(TestCase):
         self.client.force_authenticate(user=self.student_user_a)
         url = f'/api/students/{self.student_a.pk}/retention-requests/'
         payload = {'reason': 'Please review my stored personal data.'}
+        self.assertEqual(self.client.post(url, payload, format='json').status_code, 201)
+        self.assertEqual(self.client.post(url, payload, format='json').status_code, 409)
+
+
+    def test_legal_hold_blocks_retention_approval_until_admin_releases_it(self):
+        # Student B submits; a different admin reviews after a hold is placed.
+        self.client.force_authenticate(user=self.student_user_b)
+        request = self.client.post(
+            f'/api/students/{self.student_b.pk}/retention-requests/',
+            {'reason': 'Please review my personal data retention request.'},
+            format='json',
+        )
+        self.assertEqual(request.status_code, 201, request.data)
+        request_id = request.data['id']
+
+        self.client.force_authenticate(user=self.staff_b)
+        placed = self.client.post(
+            f'/api/students/{self.student_b.pk}/legal-holds/',
+            {'reason': 'Preserve records while a legal matter is pending.'},
+            format='json',
+        )
+        self.assertEqual(placed.status_code, 201, placed.data)
+        hold_id = placed.data['id']
+
+        reviewer = User.objects.create_user(username='tenant_b_hold_reviewer', password='ReviewPass123!')
+        ConsultancyMembership.objects.create(consultancy=self.b, user=reviewer, role='admin')
+        self.client.force_authenticate(user=reviewer)
+        blocked = self.client.post(
+            f'/api/security/retention-requests/{request_id}/review/',
+            {'decision': 'approved', 'review_note': 'Reviewed and approved.'},
+            format='json',
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(StudentDataRetentionRequest.objects.get(pk=request_id).status, 'pending')
+
+        released = self.client.post(
+            f'/api/security/legal-holds/{hold_id}/release/',
+            {'release_reason': 'Legal review confirms preservation is no longer required.'},
+            format='json',
+        )
+        self.assertEqual(released.status_code, 200, released.data)
+        self.assertFalse(StudentDataLegalHold.objects.get(pk=hold_id).active)
+
+        approved = self.client.post(
+            f'/api/security/retention-requests/{request_id}/review/',
+            {'decision': 'approved', 'review_note': 'Approved for controlled processing.'},
+            format='json',
+        )
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertTrue(StudentProfile.objects.filter(pk=self.student_b.pk).exists())
+
+    def test_legal_holds_are_tenant_scoped_and_staff_cannot_place_or_release(self):
+        self.client.force_authenticate(user=self.staff_a)
+        cross_tenant = self.client.post(
+            f'/api/students/{self.student_b.pk}/legal-holds/',
+            {'reason': 'Preserve records while a legal matter is pending.'},
+            format='json',
+        )
+        self.assertEqual(cross_tenant.status_code, 404)
+
+        staff = User.objects.create_user(username='tenant_b_staff_member', password='StaffPass123!')
+        ConsultancyMembership.objects.create(consultancy=self.b, user=staff, role='staff')
+        self.client.force_authenticate(user=staff)
+        forbidden = self.client.post(
+            f'/api/students/{self.student_b.pk}/legal-holds/',
+            {'reason': 'Preserve records while a legal matter is pending.'},
+            format='json',
+        )
+        self.assertEqual(forbidden.status_code, 403)
+
+        self.client.force_authenticate(user=self.staff_b)
+        created = self.client.post(
+            f'/api/students/{self.student_b.pk}/legal-holds/',
+            {'reason': 'Preserve records while a legal matter is pending.'},
+            format='json',
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        hold_id = created.data['id']
+
+        self.client.force_authenticate(user=self.staff_a)
+        foreign_release = self.client.post(
+            f'/api/security/legal-holds/{hold_id}/release/',
+            {'release_reason': 'This tenant has no authority to release this hold.'},
+            format='json',
+        )
+        self.assertEqual(foreign_release.status_code, 404)
+        self.assertTrue(StudentDataLegalHold.objects.get(pk=hold_id).active)
+
+    def test_only_one_active_legal_hold_per_student(self):
+        self.client.force_authenticate(user=self.staff_a)
+        url = f'/api/students/{self.student_a.pk}/legal-holds/'
+        payload = {'reason': 'Preserve records while a legal matter is pending.'}
         self.assertEqual(self.client.post(url, payload, format='json').status_code, 201)
         self.assertEqual(self.client.post(url, payload, format='json').status_code, 409)
 
