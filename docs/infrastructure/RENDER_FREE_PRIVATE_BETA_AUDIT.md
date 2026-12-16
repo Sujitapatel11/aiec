@@ -95,7 +95,27 @@ The PostgreSQL job is ephemeral CI infrastructure, not a hosted production datab
 
 The PostgreSQL CI job validates database/cache compatibility, but cannot prove that the actual Render database has durable storage or a working recovery path.
 
-## 8. Release gate
+
+## 8. Persistent file-storage audit — 2026-12-16
+
+The backend does not store student documents or video testimonials on the Render filesystem. Both upload paths call the Cloudinary service:
+- Student documents are uploaded to `aiec/student_documents`.
+- Video testimonials are uploaded to `aiec/video_testimonials`.
+- Database rows store the resulting Cloudinary URL and public ID.
+
+The AIEC Render service's current environment-variable key inventory contains:
+`ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `DATABASE_URL`, `DEBUG`, `OPENAI_API_KEY`, and `SECRET_KEY`.
+No `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, or `CLOUDINARY_API_SECRET` keys are configured.
+
+Consequently, student-document and video-testimonial uploads currently return a storage-not-configured error. This is a verified functional blocker, not merely a backup concern. The code fails closed rather than saving sensitive documents to ephemeral local disk, which is safer than silently losing files, but upload functionality is unavailable until a persistent object-storage provider is configured and tested.
+
+Do not switch student documents to Render local disk: free web-service filesystems are not a durable shared storage layer and must not be treated as backups. Before enabling uploads, verify provider free-tier quotas, file size/type controls, private access/signed delivery for sensitive student documents, deletion semantics, export/recovery, and tenant-isolation tests. Public video testimonials and private student documents must not share public access rules.
+
+### Storage gate
+
+**BLOCKED — persistent object storage credentials/provider are not configured on AIEC-1.** No credentials were retrieved or added. No uploads were tested against a live provider. The current implementation remains fail-closed.
+
+## 9. Release gate
 
 The service remains **PRIVATE BETA / NOT PRODUCTION READY** until:
 
