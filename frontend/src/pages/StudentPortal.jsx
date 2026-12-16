@@ -194,6 +194,7 @@ export default function StudentPortal() {
   const progressPct = totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0
 
   return (
+    <>
     {documentDownloadError && (
       <div role="alert" className="fixed bottom-4 left-4 right-4 z-50 rounded-xl border border-red-400/40 bg-red-950 p-3 text-sm text-red-100 shadow-xl">
         {documentDownloadError}
@@ -823,5 +824,6 @@ export default function StudentPortal() {
       </footer>
 
     </div>
+    </>
   )
 }
