@@ -2021,6 +2021,7 @@ def upload_student_document(request):
 
     # 5. Upload to Cloudinary, then persist DB state atomically. If DB persistence
     # fails, attempt to remove the remote object so we do not create an orphan.
+    res = {}
     try:
         res = upload_document_to_cloudinary(doc_file)
         if not res.get('public_id') or res.get('storage_type') != 'authenticated':
@@ -2044,10 +2045,14 @@ def upload_student_document(request):
                 application_requirement.save(update_fields=['student_document', 'updated_at'])
     except Exception:
         if res.get('public_id'):
-            delete_document_from_cloudinary(
-                res['public_id'],
-                storage_type='authenticated',
-            )
+            try:
+                delete_document_from_cloudinary(
+                    res['public_id'],
+                    storage_type='authenticated',
+                )
+            except Exception:
+                # Keep the failure generic; a provider-side orphan requires reconciliation.
+                pass
         return Response(
             {'error': 'Document upload could not be completed safely. Please retry.'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE
