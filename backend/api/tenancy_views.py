@@ -1,4 +1,3 @@
-import re
 import secrets
 
 from django.contrib.auth import get_user_model
@@ -6,6 +5,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
+from django.views.decorators.cache import never_cache
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -155,6 +155,7 @@ def manage_consultancy_website(request):
     })
 
 
+@never_cache
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def public_consultancy_website(request):
