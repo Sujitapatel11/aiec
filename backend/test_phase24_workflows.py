@@ -37,6 +37,7 @@ class ApplicationWorkflowTests(TestCase):
             full_name='Workflow Student',
             phone='555-0200',
             destination_country='Canada',
+            enrolled_by=self.staff,
         )
         self.other_student = StudentProfile.objects.create(
             user=self.other_student_user,
