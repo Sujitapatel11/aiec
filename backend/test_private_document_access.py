@@ -7,6 +7,7 @@ django.setup()
 
 from django.contrib.auth.models import User
 from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 from unittest.mock import patch
 
@@ -200,3 +201,33 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("download_url", response.data)
         self.assertIn("no-store", response["Cache-Control"])
+
+
+    @patch("api.views.is_cloudinary_configured", return_value=True)
+    @patch("api.views.upload_document_to_cloudinary")
+    def test_upload_rejects_extension_with_wrong_file_signature(self, upload, configured):
+        self.client.force_authenticate(user=self.staff)
+        fake_pdf = SimpleUploadedFile(
+            "passport.pdf", b"<html>not a pdf</html>", content_type="application/pdf"
+        )
+        response = self.client.post(
+            "/api/documents/upload/",
+            {"student_id": str(self.student.pk), "document_type": "Passport", "file": fake_pdf},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("does not match", response.data["error"])
+        upload.assert_not_called()
+
+    @patch("api.views.is_cloudinary_configured", return_value=True)
+    @patch("api.views.upload_document_to_cloudinary")
+    def test_upload_rejects_empty_file(self, upload, configured):
+        self.client.force_authenticate(user=self.staff)
+        empty_pdf = SimpleUploadedFile("empty.pdf", b"", content_type="application/pdf")
+        response = self.client.post(
+            "/api/documents/upload/",
+            {"student_id": str(self.student.pk), "document_type": "Passport", "file": empty_pdf},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+        upload.assert_not_called()
