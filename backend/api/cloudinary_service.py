@@ -1,9 +1,8 @@
 import os
+import time
 import cloudinary
 import cloudinary.uploader
 import cloudinary.utils
-import os
-import time
 
 def is_cloudinary_configured():
     """Checks if Cloudinary credentials are set in environment variables."""
