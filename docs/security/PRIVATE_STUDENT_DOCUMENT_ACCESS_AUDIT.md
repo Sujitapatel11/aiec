@@ -5,6 +5,22 @@
 **Base:** `infra/render-free-compatibility-audit`  
 **Status:** Partial remediation implemented on `security/private-document-access-audit`; PR #8 is open. CI and review are pending.
 
+## Authenticated storage implementation (branch work in progress)
+
+- New uploads are configured for Cloudinary `type=authenticated` with `resource_type=image`; the supported document formats are PDF, JPG, JPEG and PNG.
+- New `StudentDocument` records store `storage_type=authenticated`; existing records default to `legacy_public` and remain blocked from download.
+- Authorized download requests generate a five-minute Cloudinary private download URL only for records explicitly marked authenticated.
+- Responses are marked `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`; the URL is a short-lived bearer credential and must not be logged or cached by clients.
+- Tests cover authenticated URL issuance, provider failure, and fail-closed legacy records.
+
+## Verification still required before production
+
+- Confirm the Cloudinary account/plan supports authenticated delivery for this cloud and the private-download API returns a usable URL for each supported format. No Cloudinary account credentials or live asset were available for verification.
+- Verify the generated URL with a real uploaded PDF and image; check expiry and unauthenticated access from a separate browser.
+- Legacy assets were previously uploaded with public delivery. Marking their records legacy does not revoke already-public URLs. Inventory, migrate to authenticated assets, then explicitly invalidate/delete old public assets; do not bulk-delete without backup and ownership review.
+- Confirm CDN/browser logs and frontend telemetry do not record signed URLs. Frontend should request the authenticated API and open the returned URL only after a successful response.
+- Run the full CI matrix and a security review before merge. Do not deploy until storage account behavior and migration are verified.
+
 ## Executive finding
 
 Student document access is checked at the Django API layer for list, upload, verify, and delete operations. The current branch removes direct `file_url` and provider `public_id` disclosure from the student-document serializer and returns an authenticated application download URL. Application checklist and offer-detail serializers also return that same application URL rather than the provider URL. The authenticated download route is now registered and applies tenant, student ownership, and staff-assignment checks.
