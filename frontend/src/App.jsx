@@ -32,8 +32,9 @@ function PageLoader() {
 }
 
 export default function App() {
-  const hostname = window.location.hostname.toLowerCase()
-  const isPlatformHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.vercel.app') || hostname.endsWith('.onrender.com') || hostname === 'aiec.com' || hostname === 'www.aiec.com'
+  const hostname = window.location.hostname.toLowerCase().replace(/\\.$/, '')
+  const configuredPlatformHosts = (import.meta.env.VITE_PLATFORM_HOSTS || 'localhost,127.0.0.1,aiec.com,www.aiec.com').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
+  const isPlatformHost = configuredPlatformHosts.includes(hostname) || hostname.endsWith('.vercel.app') || hostname.endsWith('.onrender.com')
   const isTenantHost = !isPlatformHost
   // Keep Render backend warm — ping every 10 minutes to avoid cold starts
   useEffect(() => {
@@ -53,7 +54,14 @@ export default function App() {
         <main className="flex-1">
           <Suspense fallback={<PageLoader />}>
             <Routes>
-              <Route path="/"                    element={isTenantHost ? <TenantWebsite /> : <Home />} />
+              {isTenantHost ? (
+              <>
+                <Route path="/" element={<TenantWebsite />} />
+                <Route path="*" element={<div className="min-h-screen grid place-items-center px-6 text-center"><div><h1 className="text-2xl font-bold text-slate-900">Page not found</h1><p className="mt-2 text-slate-600">This page is not available on this consultancy website.</p></div></div>} />
+              </>
+            ) : (
+              <>
+                <Route path="/" element={<Home />} />
               <Route path="/apply"               element={<Questionnaire />} />
               <Route path="/results/:id"         element={<Results />} />
               <Route path="/login"               element={<Login />} />
@@ -63,6 +71,8 @@ export default function App() {
               <Route path="/tenant-settings"     element={<PrivateRoute allowedRoles={['admin', 'staff']}><TenantSettings /></PrivateRoute>} />
               <Route path="/staff"               element={<PrivateRoute allowedRoles={['admin']}><StaffManagement /></PrivateRoute>} />
               <Route path="/student-portal"      element={<PrivateRoute allowedRoles={['student']}><StudentPortal /></PrivateRoute>} />
+              </>
+            )}
             </Routes>
           </Suspense>
         </main>
