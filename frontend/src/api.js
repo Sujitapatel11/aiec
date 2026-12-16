@@ -187,3 +187,12 @@ export const sendLeadWhatsApp = (leadId, message) =>
   api.post(`/leads/${leadId}/send-whatsapp/`, { message })
 
 export default api
+
+
+// UrmiNexus tenant configuration
+export const getTenantDomains = () => api.get('/tenancy/domains/')
+export const registerTenantDomain = (domain) => api.post('/tenancy/domains/', { domain })
+export const verifyTenantDomain = (id) => api.post(`/tenancy/domains/${id}/verify/`)
+export const setPrimaryTenantDomain = (id) => api.post(`/tenancy/domains/${id}/primary/`)
+export const getTenantWebsiteSettings = () => api.get('/tenancy/website/')
+export const updateTenantWebsiteSettings = (data) => api.patch('/tenancy/website/', data)
