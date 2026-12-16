@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { MessageSquare, LayoutDashboard, Menu, X, ArrowUpRight } from 'lucide-react';
+import { MessageSquare, LayoutDashboard, Menu, X, ArrowUpRight, Settings } from 'lucide-react';
 
 const NAV_LINKS = [
   { href: '#countries', label: 'Destinations' },
@@ -90,6 +90,7 @@ export default function Navbar() {
             {!isHome && (
               <Link to="/" className="text-sm font-semibold text-slate-700 hover:text-navy-600 px-3 py-2">Home</Link>
             )}
+            <Link to="/tenant-settings" className="text-sm font-semibold text-slate-700 hover:text-navy-600 px-3.5 py-2 rounded-xl hover:bg-navy-50/60 transition-all inline-flex items-center gap-1.5"><Settings className="w-4 h-4" />Tenant settings</Link>
             <Link to="/dashboard" className="text-sm font-semibold text-slate-700 hover:text-navy-600 px-3.5 py-2 rounded-xl hover:bg-navy-50/60 transition-all inline-flex items-center gap-1.5">
               <LayoutDashboard className="w-4 h-4 text-navy-600" />
               Dashboard
@@ -125,6 +126,7 @@ export default function Navbar() {
                 {l.label}
               </a>
             ))}
+            <Link to="/tenant-settings" onClick={() => setOpen(false)} className="block px-4 py-2.5 text-slate-800 hover:text-navy-600 hover:bg-navy-50 rounded-xl font-semibold text-sm">Tenant settings</Link>
             <Link to="/dashboard" onClick={() => setOpen(false)}
               className="block px-4 py-2.5 text-slate-800 hover:text-navy-600 hover:bg-navy-50 rounded-xl font-semibold text-sm">
               Dashboard
