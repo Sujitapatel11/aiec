@@ -128,6 +128,27 @@ def verify_consultancy_domain(request, domain_id):
     return Response({'id': domain.pk, 'domain': domain.domain, 'is_verified': True})
 
 
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def set_primary_consultancy_domain(request, domain_id):
+    membership = _membership(request)
+    if not membership:
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+    try:
+        with transaction.atomic():
+            domain = ConsultancyDomain.objects.select_for_update().get(
+                pk=domain_id, consultancy=membership.consultancy, is_verified=True
+            )
+            ConsultancyDomain.objects.filter(
+                consultancy=membership.consultancy, is_primary=True
+            ).exclude(pk=domain.pk).update(is_primary=False)
+            domain.is_primary = True
+            domain.save(update_fields=['is_primary'])
+    except ConsultancyDomain.DoesNotExist:
+        return Response({'error': 'Verified domain not found.'}, status=404)
+    return Response({'id': domain.pk, 'domain': domain.domain, 'is_primary': True})
+
+
 @api_view(['GET', 'PATCH'])
 @permission_classes([IsAuthenticated])
 def manage_consultancy_website(request):
