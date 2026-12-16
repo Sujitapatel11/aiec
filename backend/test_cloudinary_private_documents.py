@@ -81,3 +81,14 @@ class CloudinaryPrivateDocumentServiceTests(SimpleTestCase):
     def test_signed_download_rejects_missing_metadata(self, configured):
         with self.assertRaisesRegex(ValueError, "metadata is incomplete"):
             cloudinary_service.generate_private_document_download_url("", "passport.pdf")
+
+
+    def test_signed_download_rejects_expiry_outside_safe_bounds(self):
+        for expiry in (0, 59, 301, -1):
+            with self.subTest(expiry=expiry):
+                with self.assertRaisesRegex(ValueError, "between 60 and 300 seconds"):
+                    cloudinary_service.generate_private_document_download_url(
+                        "aiec/student_documents/passport-123",
+                        "passport.pdf",
+                        expires_in_seconds=expiry,
+                    )
