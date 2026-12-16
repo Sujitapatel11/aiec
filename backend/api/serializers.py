@@ -435,6 +435,12 @@ class ApplicationDocumentRequirementSerializer(serializers.ModelSerializer):
 
 
 class ApplicationOfferSerializer(serializers.ModelSerializer):
+    def _document_download_url(self, document):
+        from django.urls import reverse
+        request = self.context.get('request')
+        url = reverse('student-document-download', kwargs={'pk': document.pk})
+        return request.build_absolute_uri(url) if request else url
+
     offer_document_detail = serializers.SerializerMethodField()
     application_status = serializers.CharField(source='application.status', read_only=True)
     status = serializers.CharField(source='acceptance_status', read_only=True)
