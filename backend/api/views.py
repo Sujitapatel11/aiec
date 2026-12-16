@@ -2012,6 +2012,7 @@ def upload_student_document(request):
         document_type=document_type,
         file_url=res['file_url'],
         public_id=res['public_id'],
+        storage_type=res.get('storage_type', 'legacy_public'),
         file_name=doc_file.name,
         uploaded_by=request.user,
         verification_status='pending'
@@ -2082,14 +2083,12 @@ def list_student_documents(request, student_id=None):
 @permission_classes([IsAuthenticated])
 def download_student_document(request, pk):
     """
-    Authorization gate for private student documents.
-
-    Delivery intentionally fails closed until a private storage backend is
-    configured. Never redirect to the legacy file_url: it may be public.
+    Authorize access before issuing a short-lived Cloudinary download URL.
+    Legacy public assets remain blocked until migrated; their stored URLs are
+    never returned by this endpoint.
     """
-    response_headers = {'Cache-Control': 'private, no-store, max-age=0'}
+    cache_control = 'private, no-store, max-age=0'
     membership = _active_tenant_membership(request)
-
     document = StudentDocument.objects.select_related(
         'student', 'student__lead'
     ).filter(
@@ -2098,20 +2097,17 @@ def download_student_document(request, pk):
 
     if document is None:
         response = Response({'error': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
-        response['Cache-Control'] = response_headers['Cache-Control']
+        response['Cache-Control'] = cache_control
         return response
 
     student = document.student
     authorized = False
-
-    # Staff/admin access is always tenant-scoped; staff must be assigned.
     if membership and membership.consultancy_id == student.consultancy_id:
         if membership.role in ('owner', 'admin'):
             authorized = True
         elif membership.role == 'staff':
             authorized = _staff_can_access_student(membership, student)
     else:
-        # A student may access only their own document in an active tenant.
         profiles = StudentProfile.objects.filter(
             user=request.user,
             consultancy_id=student.consultancy_id,
@@ -2124,17 +2120,35 @@ def download_student_document(request, pk):
 
     if not authorized:
         response = Response({'error': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
-        response['Cache-Control'] = response_headers['Cache-Control']
+        response['Cache-Control'] = cache_control
         return response
 
-    # Do not expose legacy Cloudinary URLs until private delivery is verified.
-    response = Response(
-        {'error': 'Private document delivery is not configured.'},
-        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-    )
-    response['Cache-Control'] = response_headers['Cache-Control']
-    return response
+    if document.storage_type != 'authenticated':
+        response = Response(
+            {'error': 'This legacy document must be migrated before secure download.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+        response['Cache-Control'] = cache_control
+        return response
 
+    try:
+        download_url = cloudinary_service.generate_private_document_download_url(
+            document.public_id,
+            document.file_name,
+            expires_in_seconds=300,
+        )
+    except Exception:
+        response = Response(
+            {'error': 'Secure document delivery is temporarily unavailable.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+        response['Cache-Control'] = cache_control
+        return response
+
+    response = Response({'download_url': download_url, 'expires_in_seconds': 300})
+    response['Cache-Control'] = cache_control
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
 
 @api_view(['PATCH'])
 @permission_classes([IsAuthenticated])
