@@ -75,8 +75,12 @@ class LoginRateThrottle(ScopedRateThrottle):
     scope = 'login'
 
 
-class PasswordResetRateThrottle(ScopedRateThrottle):
-    scope = 'password_reset'
+class PasswordResetRequestRateThrottle(ScopedRateThrottle):
+    scope = 'password_reset_request'
+
+
+class PasswordResetConfirmRateThrottle(ScopedRateThrottle):
+    scope = 'password_reset_confirm'
 
 
 # ── Admin-only viewsets ────────────────────────────────────────────────────
@@ -2100,7 +2104,7 @@ def delete_student_document(request, pk):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
-@throttle_classes([PasswordResetRateThrottle])
+@throttle_classes([PasswordResetRequestRateThrottle])
 def request_password_reset(request):
     """
     Step 1 of password reset.
