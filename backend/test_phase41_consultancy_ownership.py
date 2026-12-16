@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.authtoken.models import Token
 
-from api.models import (Consultancy, ConsultancyMembership, Lead, StudentProfile, Application, StudentDocument, CounsellingNote, FollowUp, Task, Appointment)
+from api.models import (Consultancy, ConsultancyMembership, Lead, StudentProfile, Application, StudentDocument, CounsellingNote, FollowUp, Task, Appointment, StudentDataRetentionRequest)
 from api.tenancy import get_active_consultancy_for_user, get_active_membership_for_user
 
 
@@ -273,6 +273,73 @@ class ConsultancyOwnershipTests(TestCase):
         self.assertEqual(response.status_code, 409, response.data)
         self.assertTrue(StudentProfile.objects.filter(pk=self.student_a.pk).exists())
         self.assertTrue(User.objects.filter(pk=self.student_user_a.pk).exists())
+
+
+    def test_student_retention_request_requires_review_and_never_deletes_data(self):
+        self.client.force_authenticate(user=self.student_user_a)
+        response = self.client.post(
+            f'/api/students/{self.student_a.pk}/retention-requests/',
+            {'reason': 'I request a review of my stored personal information.'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        request_id = response.data['id']
+        self.assertTrue(StudentProfile.objects.filter(pk=self.student_a.pk).exists())
+        self.assertEqual(StudentDataRetentionRequest.objects.get(pk=request_id).status, 'pending')
+
+        # Students cannot review requests, and their request remains pending.
+        review = self.client.post(
+            f'/api/security/retention-requests/{request_id}/review/',
+            {'decision': 'approved', 'review_note': 'Reviewed and approved.'},
+            format='json',
+        )
+        self.assertEqual(review.status_code, 403)
+        self.assertEqual(StudentDataRetentionRequest.objects.get(pk=request_id).status, 'pending')
+
+    def test_retention_requests_are_tenant_scoped_and_reviewed_by_another_admin(self):
+        self.client.force_authenticate(user=self.student_user_b)
+        response = self.client.post(
+            f'/api/students/{self.student_b.pk}/retention-requests/',
+            {'reason': 'Please review my personal data retention request.'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        request_id = response.data['id']
+
+        self.client.force_authenticate(user=self.staff_a)
+        cross_tenant = self.client.post(
+            f'/api/security/retention-requests/{request_id}/review/',
+            {'decision': 'approved', 'review_note': 'Cross tenant attempt.'},
+            format='json',
+        )
+        self.assertEqual(cross_tenant.status_code, 404)
+
+        self.client.force_authenticate(user=self.staff_b)
+        own_request = self.client.post(
+            f'/api/security/retention-requests/{request_id}/review/',
+            {'decision': 'approved', 'review_note': 'Cannot approve own request.'},
+            format='json',
+        )
+        self.assertEqual(own_request.status_code, 403)
+        # The student requested it; a different tenant admin can review it.
+        reviewer = User.objects.create_user(username='tenant_b_reviewer', password='ReviewPass123!')
+        ConsultancyMembership.objects.create(consultancy=self.b, user=reviewer, role='admin')
+        self.client.force_authenticate(user=reviewer)
+        approved = self.client.post(
+            f'/api/security/retention-requests/{request_id}/review/',
+            {'decision': 'approved', 'review_note': 'Approved for controlled manual processing.'},
+            format='json',
+        )
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(StudentDataRetentionRequest.objects.get(pk=request_id).status, 'approved')
+        self.assertTrue(StudentProfile.objects.filter(pk=self.student_b.pk).exists())
+
+    def test_only_one_pending_retention_request_per_student(self):
+        self.client.force_authenticate(user=self.student_user_a)
+        url = f'/api/students/{self.student_a.pk}/retention-requests/'
+        payload = {'reason': 'Please review my stored personal data.'}
+        self.assertEqual(self.client.post(url, payload, format='json').status_code, 201)
+        self.assertEqual(self.client.post(url, payload, format='json').status_code, 409)
 
     def test_student_can_only_list_own_applications(self):
         self.client.force_authenticate(user=self.student_user_a)
