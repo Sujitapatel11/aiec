@@ -77,6 +77,7 @@ jobs:
             test_counselling_workflow \
             test_crm_workflow \
             test_document_system \
+            test_private_document_access \
             test_lead_creation \
             test_password_reset \
             test_infrastructure_cache \
