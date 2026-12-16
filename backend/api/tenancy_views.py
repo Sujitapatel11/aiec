@@ -4,7 +4,6 @@ import secrets
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.http import JsonResponse
 from django.utils.text import slugify
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -169,7 +168,10 @@ def manage_consultancy_website(request):
 @permission_classes([AllowAny])
 def public_consultancy_website(request):
     """Resolve public tenant content only from an exact verified Host header."""
-    host = request.get_host().split(':', 1)[0].strip('.').lower()
+    # A reverse proxy may call the API using its own host. The frontend passes
+    # the browser hostname explicitly; it is trusted only if an exact verified
+    # domain record exists. Never resolve from an unverified slug or wildcard.
+    host = str(request.query_params.get('domain') or request.META.get('HTTP_HOST', '')).split(':', 1)[0].strip('.').lower()
     try:
         domain = ConsultancyDomain.objects.select_related(
             'consultancy', 'consultancy__website'
