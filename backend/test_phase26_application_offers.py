@@ -164,12 +164,21 @@ class ApplicationOfferTests(TestCase):
 
     def test_staff_reads_offers_with_internal_notes(self):
         offer = ApplicationOffer.objects.create(
-            application=self.app1, offer_type='unconditional', notes='Secret staff note'
+            application=self.app1,
+            offer_type='unconditional',
+            notes='Secret staff note',
+            offer_document=self.doc1,
         )
         self.client.force_authenticate(user=self.staff)
         res = self.client.get(f'/api/offers/{offer.id}/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data['notes'], 'Secret staff note')
+        self.assertNotIn('file_url', res.data['offer_document_detail'])
+        self.assertNotIn('public_id', res.data['offer_document_detail'])
+        self.assertIn(
+            f"/api/documents/{self.doc1.id}/download/",
+            res.data['offer_document_detail']['download_url'],
+        )
 
     def test_idor_cross_student_offer_read_and_modification_blocked(self):
         offer2 = ApplicationOffer.objects.create(

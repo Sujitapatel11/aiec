@@ -4,6 +4,7 @@ import {
   getStudentPortalMe,
   linkApplicationDocument,
   uploadStudentDocument,
+  openStudentDocumentDownload,
 } from '../api'
 
 const REQUIRED_DOC_TYPES = [
@@ -92,6 +93,15 @@ export default function StudentPortal() {
   const [uploadNotice, setUploadNotice]         = useState('')
   const [uploadError, setUploadError]           = useState('')
   const [selectedApplicationDocuments, setSelectedApplicationDocuments] = useState({})
+  const [documentDownloadError, setDocumentDownloadError] = useState('')
+  const handleSecureDocumentDownload = async (documentId) => {
+    setDocumentDownloadError('')
+    try {
+      await openStudentDocumentDownload(documentId)
+    } catch (error) {
+      setDocumentDownloadError(error.response?.data?.error || error.message || 'Secure document download failed.')
+    }
+  }
 
   const handleDocumentUpload = async (docType, file, application = null, requirement = null) => {
     if (!file) return
@@ -184,6 +194,12 @@ export default function StudentPortal() {
   const progressPct = totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0
 
   return (
+    <>
+    {documentDownloadError && (
+      <div role="alert" className="fixed bottom-4 left-4 right-4 z-50 rounded-xl border border-red-400/40 bg-red-950 p-3 text-sm text-red-100 shadow-xl">
+        {documentDownloadError}
+      </div>
+    )}
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 text-white flex flex-col justify-between font-sans selection:bg-amber-400 selection:text-slate-900">
 
       {/* Header */}
@@ -430,14 +446,7 @@ export default function StudentPortal() {
                                           <span className={`font-bold ${badge[2]}`}>{badge[0]} {badge[1]}</span>
                                         </div>
                                         {linkedDocument && (
-                                          <a
-                                            href={linkedDocument.file_url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="mt-2 inline-block font-semibold text-blue-300 underline"
-                                          >
-                                            {linkedDocument.file_name || 'View submitted document'}
-                                          </a>
+                                          <button type="button" onClick={() => handleSecureDocumentDownload(linkedDocument.id)} className="text-xs font-bold text-blue-300 hover:text-blue-200 underline underline-offset-2">Download securely</button>
                                         )}
                                         {requirement.status === 'rejected' && linkedDocument?.rejection_reason && (
                                           <p className="mt-2 text-red-300">
@@ -558,14 +567,7 @@ export default function StudentPortal() {
 
                                 {offer.offer_document_detail && (
                                   <div className="pt-1">
-                                    <a
-                                      href={offer.offer_document_detail.file_url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="text-amber-300 hover:underline flex items-center gap-1 font-semibold"
-                                    >
-                                      📄 View Offer Letter ({offer.offer_document_detail.file_name})
-                                    </a>
+                                    <button type="button" onClick={() => handleSecureDocumentDownload(offer.offer_document_detail.id)} className="text-xs font-bold text-blue-300 hover:text-blue-200 underline underline-offset-2">Download securely</button>
                                   </div>
                                 )}
                               </div>
@@ -670,14 +672,7 @@ export default function StudentPortal() {
                             <span className="text-gray-300 font-mono text-[11px] truncate max-w-[130px] sm:max-w-[180px]">
                               📎 {existingDoc.file_name || 'Uploaded Document'}
                             </span>
-                            <a
-                              href={existingDoc.file_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-[11px] font-bold text-amber-300 hover:text-amber-200 underline whitespace-nowrap"
-                            >
-                              View File ↗
-                            </a>
+                            <button type="button" onClick={() => handleSecureDocumentDownload(existingDoc.id)} className="text-xs font-bold text-blue-300 hover:text-blue-200 underline underline-offset-2">Download securely</button>
                           </div>
                         )}
 
@@ -829,5 +824,6 @@ export default function StudentPortal() {
       </footer>
 
     </div>
+    </>
   )
 }

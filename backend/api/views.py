@@ -1988,39 +1988,75 @@ def upload_student_document(request):
 
     # 2. File size validation (Max 15MB)
     max_size_bytes = 15 * 1024 * 1024
-    if doc_file.size > max_size_bytes:
+    if doc_file.size <= 0 or doc_file.size > max_size_bytes:
         return Response(
-            {'error': f"File size exceeds limit (Max 15MB). Your file is {round(doc_file.size / (1024*1024), 1)}MB."},
+            {'error': 'File must be non-empty and no larger than 15MB.'},
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # 3. Check Cloudinary Configuration
+    # 3. Validate file signatures; extensions and client MIME types are untrusted.
+    signatures = {
+        '.pdf': lambda data: data.startswith(b'%PDF-'),
+        '.jpg': lambda data: data.startswith(b'\xff\xd8\xff),
+        '.jpeg': lambda data: data.startswith(b'\xff\xd8\xff),
+        '.png': lambda data: data.startswith(b'\x89PNG\r\n\x1a\n),
+    }
+    try:
+        header = doc_file.read(8)
+        doc_file.seek(0)
+    except (AttributeError, OSError):
+        return Response({'error': 'Uploaded file could not be validated.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not signatures[ext](header):
+        return Response(
+            {'error': 'File content does not match the declared document format.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    # 4. Check Cloudinary Configuration
     if not is_cloudinary_configured():
         return Response(
             {'error': 'Document storage is not configured. Please set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in backend/.env.'},
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # 4. Upload to Cloudinary
+    # 5. Upload to Cloudinary, then persist DB state atomically. If DB persistence
+    # fails, attempt to remove the remote object so we do not create an orphan.
+    res = {}
     try:
         res = upload_document_to_cloudinary(doc_file)
-    except Exception as e:
-        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        if not res.get('public_id') or res.get('storage_type') != 'authenticated':
+            raise RuntimeError('Private document storage returned incomplete metadata.')
 
-    doc = StudentDocument.objects.create(
-        student=student,
-        document_type=document_type,
-        file_url=res['file_url'],
-        public_id=res['public_id'],
-        file_name=doc_file.name,
-        uploaded_by=request.user,
-        verification_status='pending'
-    )
+        with transaction.atomic():
+            doc = StudentDocument.objects.create(
+                student=student,
+                document_type=document_type,
+                file_url='',  # Never persist a provider delivery URL for a private document.
+                public_id=res['public_id'],
+                storage_type='authenticated',
+                file_name=doc_file.name,
+                uploaded_by=request.user,
+                verification_status='pending'
+            )
 
-    if application_requirement:
-        application_requirement.student_document = doc
-        application_requirement._timeline_actor = request.user
-        application_requirement.save(update_fields=['student_document', 'updated_at'])
+            if application_requirement:
+                application_requirement.student_document = doc
+                application_requirement._timeline_actor = request.user
+                application_requirement.save(update_fields=['student_document', 'updated_at'])
+    except Exception:
+        if res.get('public_id'):
+            try:
+                delete_document_from_cloudinary(
+                    res['public_id'],
+                    storage_type='authenticated',
+                )
+            except Exception:
+                # Keep the failure generic; a provider-side orphan requires reconciliation.
+                pass
+        return Response(
+            {'error': 'Document upload could not be completed safely. Please retry.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
 
     return Response(StudentDocumentSerializer(doc).data, status=status.HTTP_201_CREATED)
 
@@ -2078,6 +2114,77 @@ def list_student_documents(request, student_id=None):
     return Response(serializer.data)
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def download_student_document(request, pk):
+    """
+    Authorize access before issuing a short-lived Cloudinary download URL.
+    Legacy public assets remain blocked until migrated; their stored URLs are
+    never returned by this endpoint.
+    """
+    cache_control = 'private, no-store, max-age=0'
+    membership = _active_tenant_membership(request)
+    document = StudentDocument.objects.select_related(
+        'student', 'student__lead'
+    ).filter(
+        pk=pk, student__consultancy__is_active=True
+    ).first()
+
+    if document is None:
+        response = Response({'error': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
+        response['Cache-Control'] = cache_control
+        return response
+
+    student = document.student
+    authorized = False
+    if membership and membership.consultancy_id == student.consultancy_id:
+        if membership.role in ('owner', 'admin'):
+            authorized = True
+        elif membership.role == 'staff':
+            authorized = _staff_can_access_student(membership, student)
+    else:
+        profiles = StudentProfile.objects.filter(
+            user=request.user,
+            consultancy_id=student.consultancy_id,
+            consultancy__is_active=True,
+        )
+        requested_consultancy_id = request.headers.get('X-Consultancy-ID')
+        if requested_consultancy_id:
+            profiles = profiles.filter(consultancy_id=requested_consultancy_id)
+        authorized = profiles.filter(pk=student.pk).exists()
+
+    if not authorized:
+        response = Response({'error': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
+        response['Cache-Control'] = cache_control
+        return response
+
+    if document.storage_type != 'authenticated' or not document.public_id:
+        response = Response(
+            {'error': 'This document is not configured for secure delivery.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+        response['Cache-Control'] = cache_control
+        return response
+
+    try:
+        download_url = cloudinary_service.generate_private_document_download_url(
+            document.public_id,
+            document.file_name,
+            expires_in_seconds=300,
+        )
+    except Exception:
+        response = Response(
+            {'error': 'Secure document delivery is temporarily unavailable.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+        response['Cache-Control'] = cache_control
+        return response
+
+    response = Response({'download_url': download_url, 'expires_in_seconds': 300})
+    response['Cache-Control'] = cache_control
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
+
 @api_view(['PATCH'])
 @permission_classes([IsAuthenticated])
 def verify_student_document(request, pk):
@@ -2132,12 +2239,25 @@ def delete_student_document(request, pk):
     except StudentDocument.DoesNotExist:
         return Response({'error': 'Student document record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    # Delete asset from Cloudinary
-    delete_document_from_cloudinary(doc.public_id)
+    # Never remove the database record when provider identity is missing:
+    # the remote object may still exist and cannot be safely addressed.
+    if not doc.public_id:
+        return Response(
+            {'error': 'Document storage identity is missing. The record was retained for reconciliation.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
 
-    # Delete DB record
+    # Do not delete the database record if storage deletion cannot be confirmed.
+    if not delete_document_from_cloudinary(
+        doc.public_id,
+        storage_type=doc.storage_type,
+    ):
+        return Response(
+            {'error': 'Document storage deletion could not be confirmed. The record was retained.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
     doc.delete()
-
     return Response({'message': 'Student document deleted successfully.'})
 
 

@@ -38,18 +38,25 @@ class LeadActivitySerializer(serializers.ModelSerializer):
 
 
 class StudentDocumentSerializer(serializers.ModelSerializer):
+    download_url = serializers.SerializerMethodField()
     uploaded_by_name = serializers.SerializerMethodField()
     verified_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = StudentDocument
         fields = [
-            'id', 'student', 'document_type', 'file_url', 'public_id', 'file_name',
+            'id', 'student', 'document_type', 'download_url', 'file_name',
             'uploaded_by', 'uploaded_by_name', 'uploaded_at',
             'verification_status', 'verified_by', 'verified_by_name', 'verified_at',
             'rejection_reason'
         ]
         read_only_fields = ['uploaded_at', 'uploaded_by', 'verified_by', 'verified_at']
+
+    def get_download_url(self, obj):
+        from django.urls import reverse
+        request = self.context.get('request')
+        url = reverse('student-document-download', kwargs={'pk': obj.pk})
+        return request.build_absolute_uri(url) if request else url
 
     def get_uploaded_by_name(self, obj):
         if obj.uploaded_by:
@@ -405,6 +412,12 @@ class ApplicationDocumentRequirementSerializer(serializers.ModelSerializer):
             'status', 'document',
         ]
 
+    def _document_download_url(self, document):
+        from django.urls import reverse
+        request = self.context.get('request')
+        url = reverse('student-document-download', kwargs={'pk': document.pk})
+        return request.build_absolute_uri(url) if request else url
+
     def get_document(self, obj):
         document = obj.student_document
         if not document:
@@ -412,7 +425,7 @@ class ApplicationDocumentRequirementSerializer(serializers.ModelSerializer):
         result = {
             'id': document.id,
             'file_name': document.file_name,
-            'file_url': document.file_url,
+            'download_url': self._document_download_url(document),
             'uploaded_at': document.uploaded_at,
             'verification_status': document.verification_status,
         }
@@ -422,6 +435,12 @@ class ApplicationDocumentRequirementSerializer(serializers.ModelSerializer):
 
 
 class ApplicationOfferSerializer(serializers.ModelSerializer):
+    def _document_download_url(self, document):
+        from django.urls import reverse
+        request = self.context.get('request')
+        url = reverse('student-document-download', kwargs={'pk': document.pk})
+        return request.build_absolute_uri(url) if request else url
+
     offer_document_detail = serializers.SerializerMethodField()
     application_status = serializers.CharField(source='application.status', read_only=True)
     status = serializers.CharField(source='acceptance_status', read_only=True)
@@ -447,7 +466,7 @@ class ApplicationOfferSerializer(serializers.ModelSerializer):
             'id': obj.offer_document.id,
             'document_type': obj.offer_document.document_type,
             'file_name': obj.offer_document.file_name,
-            'file_url': obj.offer_document.file_url,
+            'download_url': self._document_download_url(obj.offer_document),
             'verification_status': obj.offer_document.verification_status,
         }
 

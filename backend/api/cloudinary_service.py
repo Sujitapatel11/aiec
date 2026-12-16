@@ -1,6 +1,8 @@
 import os
+import time
 import cloudinary
 import cloudinary.uploader
+import cloudinary.utils
 
 def is_cloudinary_configured():
     """Checks if Cloudinary credentials are set in environment variables."""
@@ -73,7 +75,7 @@ def delete_video_from_cloudinary(public_id):
 def upload_document_to_cloudinary(file_obj, folder="aiec/student_documents"):
     """
     Uploads a student document (PDF, JPG, PNG) to Cloudinary.
-    Returns dict with file_url and public_id.
+    Returns private storage metadata only; provider delivery URLs are never exposed.
     Raises ValueError if Cloudinary is not configured.
     """
     if not is_cloudinary_configured():
@@ -81,34 +83,84 @@ def upload_document_to_cloudinary(file_obj, folder="aiec/student_documents"):
 
     configure_cloudinary()
 
+    # Student documents must never use Cloudinary's default public delivery type.
+    # PDF, JPG and PNG are uploaded as image assets; PDFs are supported by
+    # Cloudinary's image resource type.
     response = cloudinary.uploader.upload(
         file_obj,
-        resource_type="auto",
-        folder=folder
+        resource_type="image",
+        type="authenticated",
+        folder=folder,
+        unique_filename=True,
+        overwrite=False,
     )
 
-    file_url = response.get('secure_url') or response.get('url')
     public_id = response.get('public_id', '')
 
     return {
-        'file_url': file_url,
-        'public_id': public_id
+        'public_id': public_id,
+        'storage_type': 'authenticated',
     }
 
 
-def delete_document_from_cloudinary(public_id):
+def generate_private_document_download_url(public_id, file_name, expires_in_seconds=300):
     """
-    Deletes a document asset from Cloudinary using public_id.
-    Tries image resource_type first, then raw if needed.
+    Generate a short-lived signed download URL for an authenticated document.
+
+    This function must only be called after application-level authorization.
+    The API secret stays server-side; callers receive a five-minute bearer URL.
+    """
+    if not is_cloudinary_configured():
+        raise ValueError("Private document storage is not configured.")
+    if not public_id or not file_name:
+        raise ValueError("Private document metadata is incomplete.")
+    try:
+        expires_in_seconds = int(expires_in_seconds)
+    except (TypeError, ValueError):
+        raise ValueError("Download expiry must be an integer between 60 and 300 seconds.")
+    if not 60 <= expires_in_seconds <= 300:
+        raise ValueError("Download expiry must be between 60 and 300 seconds.")
+
+    extension = os.path.splitext(file_name)[1].lower().lstrip(".")
+    if extension not in {"pdf", "jpg", "jpeg", "png"}:
+        raise ValueError("Unsupported private document format.")
+
+    configure_cloudinary()
+    return cloudinary.utils.private_download_url(
+        public_id,
+        extension,
+        resource_type="image",
+        type="authenticated",
+        expires_at=int(time.time()) + int(expires_in_seconds),
+        attachment=True,
+        secure=True,
+    )
+
+
+def delete_document_from_cloudinary(public_id, storage_type="legacy_public"):
+    """
+    Delete a document asset using the delivery type it was uploaded with.
+    Legacy assets may be image or raw; authenticated assets are image assets.
     """
     if not is_cloudinary_configured() or not public_id:
         return False
 
     configure_cloudinary()
+    delivery_type = "authenticated" if storage_type == "authenticated" else "upload"
     try:
-        res = cloudinary.uploader.destroy(public_id, resource_type="image")
-        if res.get('result') == 'not found':
-            res = cloudinary.uploader.destroy(public_id, resource_type="raw")
+        res = cloudinary.uploader.destroy(
+            public_id,
+            resource_type="image",
+            type=delivery_type,
+            invalidate=True,
+        )
+        if res.get('result') == 'not found' and storage_type != "authenticated":
+            res = cloudinary.uploader.destroy(
+                public_id,
+                resource_type="raw",
+                type="upload",
+                invalidate=True,
+            )
         return res.get('result') in ['ok', 'not found']
     except Exception as e:
         print(f"Cloudinary document deletion error: {e}")
