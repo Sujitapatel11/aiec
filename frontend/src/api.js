@@ -123,6 +123,27 @@ export const getStudentDocuments   = (studentId) => api.get(`/documents/${studen
 export const verifyStudentDocument  = (id, data) => api.patch(`/documents/${id}/status/`, data)
 export const deleteStudentDocument  = (id)       => api.delete(`/documents/${id}/`)
 
+// Open a short-lived authenticated document URL returned by the backend.
+// Open the tab synchronously to avoid popup blockers, then navigate it only
+// after the API has authorized the current user.
+export const openStudentDocumentDownload = async (id) => {
+  const popup = window.open('about:blank', '_blank')
+  if (!popup) throw new Error('Allow pop-ups to open secure documents.')
+  popup.opener = null
+  try {
+    const response = await api.get(`/documents/${id}/download/`)
+    const downloadUrl = response.data?.download_url
+    if (!downloadUrl || !/^https:\/\//i.test(downloadUrl)) {
+      throw new Error('The server did not return a valid secure download URL.')
+    }
+    popup.location.replace(downloadUrl)
+    return response
+  } catch (error) {
+    popup.close()
+    throw error
+  }
+}
+
 // ── Phase 1.3 — Counselling Operations ────────────────────────────────────
 
 // Counselling Notes
