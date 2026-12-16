@@ -21,7 +21,18 @@ function TenantWebsite() {
   }, [])
 
   if (state.loading) return <div className="min-h-screen grid place-items-center text-slate-500">Loading consultancy website…</div>
-  if (!state.site) return null
+  if (!state.site) return (
+    <main className="min-h-screen grid place-items-center bg-slate-50 px-6">
+      <section className="max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+        <h1 className="text-2xl font-bold text-slate-900">{state.error ? 'Website unavailable' : 'Website not found'}</h1>
+        <p className="mt-3 leading-7 text-slate-600">
+          {state.error
+            ? 'We could not load this consultancy website. Check the domain configuration or try again later.'
+            : 'This consultancy has not published its website yet.'}
+        </p>
+      </section>
+    </main>
+  )
 
   const { consultancy, website } = state.site
   const content = website.content && typeof website.content === 'object' ? website.content : {}
