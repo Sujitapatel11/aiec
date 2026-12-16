@@ -430,14 +430,7 @@ export default function StudentPortal() {
                                           <span className={`font-bold ${badge[2]}`}>{badge[0]} {badge[1]}</span>
                                         </div>
                                         {linkedDocument && (
-                                          <a
-                                            href={linkedDocument.file_url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="mt-2 inline-block font-semibold text-blue-300 underline"
-                                          >
-                                            {linkedDocument.file_name || 'View submitted document'}
-                                          </a>
+                                          <span className="text-xs text-slate-500 italic">Secure download temporarily unavailable while private storage is being configured.</span>
                                         )}
                                         {requirement.status === 'rejected' && linkedDocument?.rejection_reason && (
                                           <p className="mt-2 text-red-300">
@@ -558,14 +551,7 @@ export default function StudentPortal() {
 
                                 {offer.offer_document_detail && (
                                   <div className="pt-1">
-                                    <a
-                                      href={offer.offer_document_detail.file_url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="text-amber-300 hover:underline flex items-center gap-1 font-semibold"
-                                    >
-                                      📄 View Offer Letter ({offer.offer_document_detail.file_name})
-                                    </a>
+                                    <span className="text-xs text-slate-500 italic">Secure download temporarily unavailable while private storage is being configured.</span>
                                   </div>
                                 )}
                               </div>
@@ -670,14 +656,7 @@ export default function StudentPortal() {
                             <span className="text-gray-300 font-mono text-[11px] truncate max-w-[130px] sm:max-w-[180px]">
                               📎 {existingDoc.file_name || 'Uploaded Document'}
                             </span>
-                            <a
-                              href={existingDoc.file_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-[11px] font-bold text-amber-300 hover:text-amber-200 underline whitespace-nowrap"
-                            >
-                              View File ↗
-                            </a>
+                            <span className="text-xs text-slate-500 italic">Secure download temporarily unavailable while private storage is being configured.</span>
                           </div>
                         )}
 
