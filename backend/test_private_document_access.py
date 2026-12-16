@@ -83,17 +83,19 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.assertEqual(event.outcome, "denied")
         self.assertEqual(event.metadata, {"reason_code": "insufficient_role"})
 
-    def test_admin_student_delete_records_audit_event_before_cascade(self):
+    def test_admin_student_delete_is_blocked_until_retention_processing_exists(self):
         self.client.force_authenticate(user=self.admin)
         student_id = self.student.pk
+        user_id = self.student.user_id
         response = self.client.delete(f"/api/students/{student_id}/")
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(StudentProfile.objects.filter(pk=student_id).exists())
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(StudentProfile.objects.filter(pk=student_id).exists())
+        self.assertTrue(User.objects.filter(pk=user_id).exists())
         event = SecurityAuditEvent.objects.get(action="student.record.delete")
-        self.assertEqual(event.outcome, "success")
+        self.assertEqual(event.outcome, "denied")
         self.assertEqual(event.target_id, str(student_id))
-        # The actor is the admin performing deletion, not the deleted student.
         self.assertEqual(event.actor_id, self.admin.id)
+        self.assertEqual(event.metadata, {"reason_code": "retention_workflow_not_implemented"})
 
 
     def test_student_can_export_own_minimized_data_and_export_is_audited(self):
