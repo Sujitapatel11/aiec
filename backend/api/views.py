@@ -24,7 +24,7 @@ from .models import (
     DEFAULT_CHECKLIST_TEMPLATE, _get_default_checklist,
     CounsellingNote, FollowUp, Task, Appointment, Application, ApplicationOffer,
     ApplicationTimelineEvent,
-    SecurityAuditEvent,
+    SecurityAuditEvent, StudentDataRetentionRequest,
     ApplicationWorkflowProgress, CountryWorkflowStep,
     ApplicationDocumentRequirement, CountryDocumentTemplate
 )
@@ -134,6 +134,150 @@ def _write_security_audit_event(request, action, outcome, target_type='', target
         outcome=outcome,
         metadata=safe_metadata,
     )
+
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def create_student_retention_request(request, student_id):
+    """A student may request action on their own data; tenant admins may submit on their behalf."""
+    try:
+        student = StudentProfile.objects.select_related('consultancy', 'user').get(pk=student_id)
+    except StudentProfile.DoesNotExist:
+        return Response({'error': 'Student record not found.'}, status=404)
+
+    membership = _active_tenant_membership(request)
+    is_self = student.user_id == request.user.id
+    is_tenant_admin = bool(
+        membership and membership.consultancy_id == student.consultancy_id
+        and membership.role in ('owner', 'admin')
+    )
+    if not (is_self or is_tenant_admin):
+        return Response({'error': 'You may only request retention action for your own record or as its consultancy admin.'}, status=403)
+
+    reason = request.data.get('reason', '')
+    if not isinstance(reason, str) or len(reason.strip()) < 10 or len(reason) > 1000:
+        return Response({'error': 'Provide a reason between 10 and 1000 characters.'}, status=400)
+
+    if StudentDataRetentionRequest.objects.filter(student=student, status='pending').exists():
+        return Response({'error': 'A pending retention request already exists.'}, status=409)
+
+    retention_request = StudentDataRetentionRequest.objects.create(
+        consultancy=student.consultancy,
+        student=student,
+        requested_by=request.user,
+        reason=reason.strip(),
+    )
+    SecurityAuditEvent.objects.create(
+        consultancy=student.consultancy,
+        actor=request.user,
+        action='student.retention.request',
+        target_type='student',
+        target_id=str(student.pk),
+        outcome='requested',
+        metadata={'reason_code': 'student_data_retention_review_requested'},
+    )
+    response = Response({
+        'id': retention_request.pk,
+        'student_id': student.pk,
+        'status': retention_request.status,
+        'created_at': retention_request.created_at,
+        'message': 'Request submitted for review. No student data has been deleted.',
+    }, status=201)
+    response['Cache-Control'] = 'no-store, private'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def list_student_retention_requests(request):
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    rows = StudentDataRetentionRequest.objects.filter(
+        consultancy=membership.consultancy
+    ).select_related('student', 'requested_by', 'reviewed_by').order_by('-created_at')
+    status_filter = request.query_params.get('status')
+    if status_filter:
+        if status_filter not in dict(StudentDataRetentionRequest.STATUS_CHOICES):
+            return Response({'error': 'Invalid status filter.'}, status=400)
+        rows = rows.filter(status=status_filter)
+
+    from rest_framework.pagination import PageNumberPagination
+    paginator = PageNumberPagination()
+    paginator.page_size = 50
+    page = paginator.paginate_queryset(rows, request)
+    data = [{
+        'id': row.pk,
+        'student_id': row.student_id,
+        'student_name': row.student.full_name,
+        'requested_by_id': row.requested_by_id,
+        'reason': row.reason,
+        'status': row.status,
+        'reviewed_by_id': row.reviewed_by_id,
+        'review_note': row.review_note,
+        'reviewed_at': row.reviewed_at,
+        'created_at': row.created_at,
+    } for row in page]
+    response = paginator.get_paginated_response(data)
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    return response
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def review_student_retention_request(request, request_id):
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    try:
+        row = StudentDataRetentionRequest.objects.select_related('student').get(
+            pk=request_id, consultancy=membership.consultancy
+        )
+    except StudentDataRetentionRequest.DoesNotExist:
+        return Response({'error': 'Retention request not found.'}, status=404)
+
+    if row.status != 'pending':
+        return Response({'error': 'Only pending requests can be reviewed.'}, status=409)
+    if row.requested_by_id == request.user.id:
+        return Response({'error': 'The requester cannot review their own request.'}, status=403)
+
+    decision = request.data.get('decision')
+    note = request.data.get('review_note', '')
+    if decision not in ('approved', 'rejected', 'on_hold'):
+        return Response({'error': 'Decision must be approved, rejected, or on_hold.'}, status=400)
+    if not isinstance(note, str) or len(note.strip()) < 5 or len(note) > 1000:
+        return Response({'error': 'A review note between 5 and 1000 characters is required.'}, status=400)
+
+    row.status = decision
+    row.reviewed_by = request.user
+    row.review_note = note.strip()
+    row.reviewed_at = timezone.now()
+    row.save(update_fields=['status', 'reviewed_by', 'review_note', 'reviewed_at', 'updated_at'])
+    SecurityAuditEvent.objects.create(
+        consultancy=membership.consultancy,
+        actor=request.user,
+        action='student.retention.review',
+        target_type='student',
+        target_id=str(row.student_id),
+        outcome='success' if decision in ('approved', 'rejected') else 'denied',
+        metadata={'reason_code': f'retention_request_{decision}'},
+    )
+    response = Response({
+        'id': row.pk,
+        'student_id': row.student_id,
+        'status': row.status,
+        'reviewed_at': row.reviewed_at,
+        'message': (
+            'Approved for controlled processing only; no deletion was performed.'
+            if decision == 'approved' else 'Retention request review recorded.'
+        ),
+    })
+    response['Cache-Control'] = 'no-store, private'
+    return response
 
 
 @api_view(['GET'])
