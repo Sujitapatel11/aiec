@@ -33,6 +33,7 @@ urlpatterns = [
     # Student Enrollment & Process Tracking
     path('students/enroll/', views.enroll_student),
     path('students/', views.manage_students),
+    path('students/<int:pk>/export/', views.export_student_data),
     path('students/<int:pk>/', views.manage_student_detail),          # GET + PATCH + DELETE
     path('students/<int:student_id>/steps/', views.add_process_step),
     path('steps/<int:step_id>/', views.manage_process_step_detail),
