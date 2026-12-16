@@ -7,6 +7,8 @@ on:
       - security/backend-production-hardening
       - infra/render-free-compatibility-audit
       - security/student-data-privacy-retention-pr8-base
+      - feature/tenant-domain-onboarding-pr9-stack
+      - feature/urminexus-marketing-landing
     paths:
       - "backend/**"
       - "frontend/**"
@@ -16,6 +18,7 @@ on:
       - main
       - security/private-document-access-audit
       - security/student-data-privacy-retention-pr8-base
+      - feature/urminexus-marketing-landing
     paths:
       - "backend/**"
       - "frontend/**"
