@@ -84,6 +84,43 @@ class PasswordResetConfirmRateThrottle(ScopedRateThrottle):
     scope = 'password_reset_confirm'
 
 
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def security_audit_events(request):
+    """Tenant-scoped audit log; restricted to tenant owners and admins."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    events = SecurityAuditEvent.objects.filter(
+        consultancy=membership.consultancy
+    ).select_related('actor').order_by('-created_at', '-id')
+
+    action_filter = request.query_params.get('action')
+    if action_filter:
+        if len(action_filter) > 64:
+            return Response({'error': 'Invalid action filter.'}, status=400)
+        events = events.filter(action=action_filter)
+
+    page = self = None
+    from rest_framework.pagination import PageNumberPagination
+    paginator = PageNumberPagination()
+    paginator.page_size = 50
+    page = paginator.paginate_queryset(events, request)
+    results = [{
+        'id': event.pk,
+        'action': event.action,
+        'target_type': event.target_type,
+        'target_id': event.target_id,
+        'outcome': event.outcome,
+        'metadata': event.metadata,
+        'actor_id': event.actor_id,
+        'created_at': event.created_at,
+    } for event in page]
+    return paginator.get_paginated_response(results)
+
+
 # ── Admin-only viewsets ────────────────────────────────────────────────────
 
 CRM_LEAD_SOURCES = {'ai_assessment', 'whatsapp_inquiry', 'chatbot', 'crm_manual'}
@@ -105,7 +142,22 @@ def _write_security_audit_event(request, action, outcome, target_type='', target
     membership = _active_tenant_membership(request)
     if not membership:
         return None
-    safe_metadata = metadata if isinstance(metadata, dict) else {}
+    allowed_metadata_keys = {'source', 'reason_code', 'correlation_id', 'changed_fields'}
+    supplied_metadata = metadata if isinstance(metadata, dict) else {}
+    safe_metadata = {
+        key: value[:128] if isinstance(value, str) else value
+        for key, value in supplied_metadata.items()
+        if key in allowed_metadata_keys
+        and (
+            isinstance(value, str)
+            or (
+                key == 'changed_fields'
+                and isinstance(value, list)
+                and all(isinstance(item, str) and len(item) <= 64 for item in value)
+                and len(value) <= 20
+            )
+        )
+    }
     return SecurityAuditEvent.objects.create(
         consultancy=membership.consultancy,
         actor=request.user if request.user.is_authenticated else None,
