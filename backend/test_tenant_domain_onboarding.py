@@ -1,0 +1,145 @@
+import os
+from unittest.mock import patch
+
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'aiec.settings')
+
+import django
+django.setup()
+
+from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from api.models import Consultancy, ConsultancyDomain, ConsultancyMembership, ConsultancyWebsite
+
+
+class ConsultancyDomainModelTests(TestCase):
+    def setUp(self):
+        self.tenant = Consultancy.objects.create(name='Tenant A', slug='tenant-a')
+
+    def test_domain_is_normalized_and_hostname_only(self):
+        domain = ConsultancyDomain(
+            consultancy=self.tenant, domain=' WWW.Example.COM. ',
+            verification_token='a' * 48,
+        )
+        domain.save()
+        self.assertEqual(domain.domain, 'www.example.com')
+
+    def test_domain_rejects_scheme_path_port_and_wildcard(self):
+        for value in ('https://example.com', 'example.com/path', 'example.com:443', '*.example.com', 'localhost'):
+            with self.subTest(value=value):
+                domain = ConsultancyDomain(
+                    consultancy=self.tenant, domain=value,
+                    verification_token=(str(abs(hash(value))) * 8)[:48],
+                )
+                with self.assertRaises(ValidationError):
+                    domain.full_clean()
+
+    def test_only_one_primary_domain_per_tenant(self):
+        first = ConsultancyDomain.objects.create(
+            consultancy=self.tenant, domain='one.example.com',
+            verification_token='1' * 48, is_verified=True, is_primary=True,
+        )
+        second = ConsultancyDomain(
+            consultancy=self.tenant, domain='two.example.com',
+            verification_token='2' * 48, is_verified=True, is_primary=True,
+        )
+        with self.assertRaises(ValidationError):
+            second.save()
+        self.assertTrue(first.is_primary)
+
+    def test_website_rejects_invalid_colors_and_non_object_content(self):
+        website = ConsultancyWebsite(
+            consultancy=self.tenant, primary_color='red', content=['not', 'an', 'object']
+        )
+        with self.assertRaises(ValidationError):
+            website.full_clean()
+
+
+class ConsultancyOnboardingApiTests(TestCase):
+    def setUp(self):
+        self.tenant = Consultancy.objects.create(name='Tenant A', slug='tenant-a')
+        self.owner = User.objects.create_user(username='tenant_owner', password='StrongPass123!')
+        self.staff = User.objects.create_user(username='tenant_staff', password='StrongPass123!')
+        ConsultancyMembership.objects.create(consultancy=self.tenant, user=self.owner, role='owner')
+        ConsultancyMembership.objects.create(consultancy=self.tenant, user=self.staff, role='staff')
+        self.client = APIClient()
+
+    def test_provisioning_is_not_public_and_requires_platform_superuser(self):
+        response = self.client.post('/api/platform/consultancies/', {
+            'name': 'Tenant B', 'owner_username': 'owner_b',
+            'owner_email': 'owner_b@example.test', 'owner_password': 'VeryStrongPassword123!'
+        }, format='json')
+        self.assertIn(response.status_code, (401, 403))
+        self.client.force_authenticate(user=self.owner)
+        denied = self.client.post('/api/platform/consultancies/', {
+            'name': 'Tenant B', 'owner_username': 'owner_b',
+            'owner_email': 'owner_b@example.test', 'owner_password': 'VeryStrongPassword123!'
+        }, format='json')
+        self.assertEqual(denied.status_code, 403)
+
+    def test_platform_superuser_provisions_tenant_owner_and_website_atomically(self):
+        platform = User.objects.create_superuser(
+            username='platform_root', email='root@example.test', password='VeryStrongPassword123!'
+        )
+        self.client.force_authenticate(user=platform)
+        response = self.client.post('/api/platform/consultancies/', {
+            'name': 'Tenant B', 'slug': 'tenant-b',
+            'owner_username': 'owner_b', 'owner_email': 'owner_b@example.test',
+            'owner_password': 'VeryStrongPassword123!'
+        }, format='json')
+        self.assertEqual(response.status_code, 201)
+        tenant = Consultancy.objects.get(slug='tenant-b')
+        self.assertTrue(ConsultancyMembership.objects.filter(
+            consultancy=tenant, user__username='owner_b', role='owner'
+        ).exists())
+        self.assertTrue(ConsultancyWebsite.objects.filter(consultancy=tenant).exists())
+
+    def test_staff_cannot_manage_domain_or_website(self):
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(self.client.post('/api/tenancy/domains/', {
+            'domain': 'tenant.example.com'
+        }, format='json').status_code, 403)
+        self.assertEqual(self.client.get('/api/tenancy/website/').status_code, 403)
+
+    def test_domain_verification_and_primary_domain_selection(self):
+        self.client.force_authenticate(user=self.owner)
+        created = self.client.post('/api/tenancy/domains/', {
+            'domain': 'tenant.example.com'
+        }, format='json')
+        self.assertEqual(created.status_code, 201)
+        domain_id = created.data['id']
+        token = created.data['dns_txt_record']['value']
+        class Record:
+            strings = [token.encode()]
+        with patch('dns.resolver.resolve', return_value=[Record()]):
+            verified = self.client.post(f'/api/tenancy/domains/{domain_id}/verify/')
+        self.assertEqual(verified.status_code, 200)
+        primary = self.client.post(f'/api/tenancy/domains/{domain_id}/primary/')
+        self.assertEqual(primary.status_code, 200)
+        self.assertTrue(ConsultancyDomain.objects.get(pk=domain_id).is_primary)
+
+    def test_public_site_requires_verified_primary_host_and_published_content(self):
+        domain = ConsultancyDomain.objects.create(
+            consultancy=self.tenant, domain='tenant.example.com',
+            verification_token='z' * 48, is_verified=True, is_primary=True,
+        )
+        website = ConsultancyWebsite.objects.create(
+            consultancy=self.tenant, tagline='Tenant A', is_published=True
+        )
+        with override_settings(ALLOWED_HOSTS=['testserver', 'tenant.example.com']):
+            response = self.client.get(
+                '/api/public/consultancy-website/',
+                HTTP_HOST='tenant.example.com',
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['consultancy']['slug'], self.tenant.slug)
+
+    def test_public_host_cannot_select_another_tenant_by_query_parameter(self):
+        ConsultancyWebsite.objects.create(consultancy=self.tenant, is_published=True)
+        response = self.client.get(
+            '/api/public/consultancy-website/?domain=tenant.example.com',
+            HTTP_HOST='testserver',
+        )
+        self.assertEqual(response.status_code, 404)
