@@ -2078,6 +2078,64 @@ def list_student_documents(request, student_id=None):
     return Response(serializer.data)
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def download_student_document(request, pk):
+    """
+    Authorization gate for private student documents.
+
+    Delivery intentionally fails closed until a private storage backend is
+    configured. Never redirect to the legacy file_url: it may be public.
+    """
+    response_headers = {'Cache-Control': 'private, no-store, max-age=0'}
+    membership = _active_tenant_membership(request)
+
+    document = StudentDocument.objects.select_related(
+        'student', 'student__lead'
+    ).filter(
+        pk=pk, student__consultancy__is_active=True
+    ).first()
+
+    if document is None:
+        response = Response({'error': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
+        response['Cache-Control'] = response_headers['Cache-Control']
+        return response
+
+    student = document.student
+    authorized = False
+
+    # Staff/admin access is always tenant-scoped; staff must be assigned.
+    if membership and membership.consultancy_id == student.consultancy_id:
+        if membership.role in ('owner', 'admin'):
+            authorized = True
+        elif membership.role == 'staff':
+            authorized = _staff_can_access_student(membership, student)
+    else:
+        # A student may access only their own document in an active tenant.
+        profiles = StudentProfile.objects.filter(
+            user=request.user,
+            consultancy_id=student.consultancy_id,
+            consultancy__is_active=True,
+        )
+        requested_consultancy_id = request.headers.get('X-Consultancy-ID')
+        if requested_consultancy_id:
+            profiles = profiles.filter(consultancy_id=requested_consultancy_id)
+        authorized = profiles.filter(pk=student.pk).exists()
+
+    if not authorized:
+        response = Response({'error': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
+        response['Cache-Control'] = response_headers['Cache-Control']
+        return response
+
+    # Do not expose legacy Cloudinary URLs until private delivery is verified.
+    response = Response(
+        {'error': 'Private document delivery is not configured.'},
+        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+    response['Cache-Control'] = response_headers['Cache-Control']
+    return response
+
+
 @api_view(['PATCH'])
 @permission_classes([IsAuthenticated])
 def verify_student_document(request, pk):
