@@ -2,7 +2,7 @@
 
 ## Scope and security contract
 
-This document describes the implementation on `feature/auth-identity-membership`.
+This document describes the authentication/authorization security contract and the production hardening work on `security/backend-production-hardening`.
 It is not a production deployment sign-off.
 
 - A Django user is a platform identity, not automatic tenant access.
@@ -43,9 +43,11 @@ It is not a production deployment sign-off.
   password validation, and token invalidation after password change.
 - Staff/admin-initiated student and staff password resets are tenant-scoped
   and invalidate existing DRF tokens.
-- Login and password-reset request endpoints have configured DRF throttles.
-  Production deployments with multiple workers must use a shared cache for
-  effective cross-worker rate limiting.
+- Login, password-reset request, and password-reset confirmation endpoints have configured DRF throttles.
+- Production startup requires a strong explicit secret, explicit allowed hosts, and a Redis URL for shared cross-worker throttle state.
+- Production CORS/CSRF origins are explicit environment configuration; wildcard CORS is disabled.
+- Production HTTPS, secure cookies, HSTS, content-type sniffing protection, referrer policy, and frame protections are configured in Django settings.
+- `DEBUG` defaults to false; production startup fails closed when required secrets/cache/hosts are absent.
 
 ### Authorization and regression coverage
 
@@ -70,20 +72,16 @@ Feature 1 is **not complete** until all of the following are verified:
    sensitive endpoint family, including nested resources and file/document
    access; no endpoint may rely on frontend checks.
 4. A security review confirms no unresolved critical/high findings.
-5. Production settings are verified with the actual hosting environment:
-   strong secret, explicit hosts/origins, HTTPS termination, secure cookies,
-   shared throttling cache, and correct token lifetime.
-6. Frontend credential storage is reviewed separately. The current frontend
-   implementation has used browser local storage; it must not be described as
-   secure against XSS. A safer credential/session design must be agreed and
-   tested before the end-to-end auth feature is signed off.
-7. This document and the PR description match the final tested implementation.
+5. Production environment variables and Redis connectivity are verified against the actual hosting environment, including HTTPS proxy behavior and CORS/CSRF origins.
+6. Frontend credential storage is replaced with a server-managed secure session or equivalent design; browser localStorage is not safe against XSS.
+7. End-to-end login, logout, refresh/expiry, reset, tenant selection, and role flows are tested in a production-like environment.
+8. This document and the PR description match the final tested implementation.
 
 ## Operational constraints
 
 - SQLite CI checks do not prove production database behavior.
-- Production environment variables and deployment configuration have not
-  been independently verified.
+- Redis has been made a required production dependency for shared throttling; production connectivity and failover still need verification.
+- Production environment variables and deployment configuration have not been independently verified.
 - No production migration, merge, or deployment is authorized by this work.
 - Do not weaken permissions or change forbidden responses merely to make a
   regression test pass. Tests must reflect the documented security contract.
