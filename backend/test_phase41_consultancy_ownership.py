@@ -266,6 +266,14 @@ class ConsultancyOwnershipTests(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(Lead.objects.get(email='questionnaire-b@example.test').consultancy_id, self.b.pk)
 
+
+    def test_admin_student_delete_is_blocked_until_retention_workflow_exists(self):
+        self.client.force_authenticate(user=self.staff_a)
+        response = self.client.delete(f'/api/students/{self.student_a.pk}/')
+        self.assertEqual(response.status_code, 409, response.data)
+        self.assertTrue(StudentProfile.objects.filter(pk=self.student_a.pk).exists())
+        self.assertTrue(User.objects.filter(pk=self.student_user_a.pk).exists())
+
     def test_student_can_only_list_own_applications(self):
         self.client.force_authenticate(user=self.student_user_a)
         response = self.client.get(f'/api/students/{self.student_b.pk}/applications/')
