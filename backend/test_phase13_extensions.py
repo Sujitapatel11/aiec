@@ -66,7 +66,8 @@ class Phase13ExtensionTests(TestCase):
             name='Extension Test Lead',
             email='ext.lead@example.com',
             phone='+977 98111 22222',
-            status='new'
+            status='new',
+            assigned_to=self.staff,
         )
 
     def auth(self, user):
