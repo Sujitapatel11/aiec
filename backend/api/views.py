@@ -1746,7 +1746,11 @@ def public_video_testimonials(request):
     """
     Public endpoint for homepage: returns only is_published=True video testimonials.
     """
-    videos = VideoTestimonial.objects.filter(is_published=True)
+    videos = VideoTestimonial.objects.filter(
+        consultancy__slug='aiec',
+        consultancy__is_active=True,
+        is_published=True,
+    )
     serializer = VideoTestimonialSerializer(videos, many=True)
     return Response(serializer.data)
 
