@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight, ArrowUpRight, BookOpenCheck, Building2, Check, ChevronDown,
@@ -73,6 +73,44 @@ function ProductPreview() {
 }
 
 export default function UrmiNexusLanding() {
+  useEffect(() => {
+    const originalTitle = document.title
+    const description = document.querySelector('meta[name="description"]')
+    const originalDescription = description?.content
+    const canonical = document.querySelector('link[rel="canonical"]')
+    const originalCanonical = canonical?.href
+    const setMeta = (selector, attribute, value, createTag, createAttribute) => {
+      let node = document.querySelector(selector)
+      if (!node && createTag) {
+        node = document.createElement(createTag)
+        node.setAttribute(createAttribute, selector.includes('property=') ? selector.match(/property="([^"]+)"/)?.[1] : selector.match(/name="([^"]+)"/)?.[1])
+        document.head.appendChild(node)
+      }
+      if (node) node.setAttribute(attribute, value)
+    }
+    const title = 'UrmiNexus — Education Consultancy Operations, Connected'
+    const summary = 'Bring enquiries, student records, applications, documents and team follow-ups into one connected workspace for education consultancies.'
+    document.title = title
+    if (description) description.content = summary
+    setMeta('meta[property="og:title"]', 'content', title, 'meta', 'property')
+    setMeta('meta[property="og:description"]', 'content', summary, 'meta', 'property')
+    setMeta('meta[property="og:type"]', 'content', 'website', 'meta', 'property')
+    setMeta('meta[name="twitter:card"]', 'content', 'summary', 'meta', 'name')
+    setMeta('meta[name="twitter:title"]', 'content', title, 'meta', 'name')
+    setMeta('meta[name="twitter:description"]', 'content', summary, 'meta', 'name')
+    if (canonical) canonical.href = 'https://aiec-three.vercel.app/urminexus'
+    else {
+      const link = document.createElement('link')
+      link.rel = 'canonical'
+      link.href = 'https://aiec-three.vercel.app/urminexus'
+      document.head.appendChild(link)
+    }
+    return () => {
+      document.title = originalTitle
+      if (description && originalDescription !== undefined) description.content = originalDescription
+      if (canonical && originalCanonical) canonical.href = originalCanonical
+    }
+  }, [])
   const [menuOpen, setMenuOpen] = useState(false)
   const [openFaq, setOpenFaq] = useState(0)
   const nav = [['Platform','#platform'],['How it works','#how-it-works'],['Who it’s for','#who-its-for'],['FAQ','#faq']]
