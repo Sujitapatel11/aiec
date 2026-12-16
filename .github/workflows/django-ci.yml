@@ -59,7 +59,7 @@ jobs:
         run: python manage.py check
 
       - name: Check migration consistency
-        run: python manage.py makemigrations --check --dry-run
+        run: python manage.py makemigrations --check --dry-run --verbosity 3
 
       - name: Validate production security settings
         env:
