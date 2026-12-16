@@ -47,6 +47,7 @@ urlpatterns = [
     # Student Documents API
     path('documents/upload/', views.upload_student_document),
     path('documents/', views.list_student_documents),
+    path('documents/<int:pk>/download/', views.download_student_document, name='student-document-download'),
     path('documents/<int:pk>/status/', views.verify_student_document),
     path('documents/<int:pk>/', views.delete_student_document),
     # Phase 2.1 — Student University Applications API
