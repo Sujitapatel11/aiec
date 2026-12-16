@@ -14,6 +14,10 @@ class VerifiedTenantCorsMiddleware(MiddlewareMixin):
         origin = request.headers.get('Origin', '')
         try:
             parsed = urlsplit(origin)
+            try:
+                origin_port = parsed.port
+            except ValueError:
+                return response
             if (
                 parsed.scheme not in ('http', 'https')
                 or not parsed.hostname
@@ -22,7 +26,7 @@ class VerifiedTenantCorsMiddleware(MiddlewareMixin):
                 or parsed.path not in ('', '/')
                 or parsed.query
                 or parsed.fragment
-                or (parsed.port and parsed.port not in (80, 443))
+                or (origin_port and origin_port not in (80, 443))
             ):
                 return response
 
