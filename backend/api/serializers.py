@@ -7,8 +7,9 @@ from .models import (
     CountryDocumentTemplate, ApplicationDocumentRequirement,
     CounsellingNote, FollowUp, Task, Appointment, Application, ApplicationOffer,
     ApplicationTimelineEvent,
-    CountryWorkflowStep
+    CountryWorkflowStep, ConsultancyMembership
 )
+from .tenancy import get_active_membership_for_user
 
 
 
@@ -145,7 +146,39 @@ class CourseSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 
-class CounsellingNoteSerializer(serializers.ModelSerializer):
+class TenantRelatedRecordValidationMixin:
+    """Reject related records and assignees outside the request's active tenant."""
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        request = self.context.get('request')
+        if request is None or not getattr(request.user, 'is_authenticated', False):
+            raise serializers.ValidationError('An authenticated consultancy context is required.')
+
+        membership = get_active_membership_for_user(
+            request.user, request.headers.get('X-Consultancy-ID')
+        )
+        if not membership or membership.role not in ('owner', 'admin', 'staff'):
+            raise serializers.ValidationError('An active consultancy membership is required.')
+
+        consultancy_id = membership.consultancy_id
+        lead = attrs.get('lead', getattr(self.instance, 'lead', None))
+        student = attrs.get('student', getattr(self.instance, 'student', None))
+        assigned_to = attrs.get('assigned_to', getattr(self.instance, 'assigned_to', None))
+
+        if lead and lead.consultancy_id != consultancy_id:
+            raise serializers.ValidationError({'lead': 'Selected lead does not belong to the active consultancy.'})
+        if student and student.consultancy_id != consultancy_id:
+            raise serializers.ValidationError({'student': 'Selected student does not belong to the active consultancy.'})
+        if assigned_to and not ConsultancyMembership.objects.filter(
+            consultancy_id=consultancy_id, user=assigned_to,
+            is_active=True, consultancy__is_active=True,
+        ).exists():
+            raise serializers.ValidationError({'assigned_to': 'Assignee is not an active member of the selected consultancy.'})
+        return attrs
+
+
+class CounsellingNoteSerializer(TenantRelatedRecordValidationMixin, serializers.ModelSerializer):
     author_name = serializers.SerializerMethodField()
     lead_name = serializers.SerializerMethodField()
     student_name = serializers.SerializerMethodField()
@@ -170,7 +203,7 @@ class CounsellingNoteSerializer(serializers.ModelSerializer):
         return obj.student.full_name if obj.student else None
 
 
-class FollowUpSerializer(serializers.ModelSerializer):
+class FollowUpSerializer(TenantRelatedRecordValidationMixin, serializers.ModelSerializer):
     assigned_to_name = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     lead_name = serializers.SerializerMethodField()
@@ -204,7 +237,7 @@ class FollowUpSerializer(serializers.ModelSerializer):
         return obj.student.full_name if obj.student else None
 
 
-class TaskSerializer(serializers.ModelSerializer):
+class TaskSerializer(TenantRelatedRecordValidationMixin, serializers.ModelSerializer):
     assigned_to_name = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     lead_name = serializers.SerializerMethodField()
@@ -238,7 +271,7 @@ class TaskSerializer(serializers.ModelSerializer):
         return obj.student.full_name if obj.student else None
 
 
-class AppointmentSerializer(serializers.ModelSerializer):
+class AppointmentSerializer(TenantRelatedRecordValidationMixin, serializers.ModelSerializer):
     assigned_to_name = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     lead_name = serializers.SerializerMethodField()
