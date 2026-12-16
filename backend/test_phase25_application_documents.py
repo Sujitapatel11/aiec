@@ -62,6 +62,7 @@ class ApplicationDocumentChecklistTests(TestCase):
             full_name='Phase 2.5 Student',
             phone='555-0300',
             destination_country='Canada',
+            enrolled_by=self.staff,
         )
         self.other_student = StudentProfile.objects.create(
             user=self.other_student_user,
