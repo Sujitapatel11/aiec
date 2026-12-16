@@ -79,6 +79,8 @@ export default function UrmiNexusLanding() {
     const originalDescription = description?.content
     const canonical = document.querySelector('link[rel="canonical"]')
     const originalCanonical = canonical?.href
+    const favicon = document.querySelector('link[rel="icon"]')
+    const originalFavicon = favicon?.href
     const setMeta = (selector, attribute, value, createTag, createAttribute) => {
       let node = document.querySelector(selector)
       if (!node && createTag) {
@@ -98,6 +100,7 @@ export default function UrmiNexusLanding() {
     setMeta('meta[name="twitter:card"]', 'content', 'summary', 'meta', 'name')
     setMeta('meta[name="twitter:title"]', 'content', title, 'meta', 'name')
     setMeta('meta[name="twitter:description"]', 'content', summary, 'meta', 'name')
+    if (favicon) favicon.href = '/urminexus-icon.svg'
     if (canonical) canonical.href = 'https://aiec-three.vercel.app/urminexus'
     else {
       const link = document.createElement('link')
@@ -109,6 +112,7 @@ export default function UrmiNexusLanding() {
       document.title = originalTitle
       if (description && originalDescription !== undefined) description.content = originalDescription
       if (canonical && originalCanonical) canonical.href = originalCanonical
+      if (favicon && originalFavicon) favicon.href = originalFavicon
     }
   }, [])
   const [menuOpen, setMenuOpen] = useState(false)
