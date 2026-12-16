@@ -146,6 +146,10 @@ class ConsultancyOnboardingApiTests(TestCase):
 
 
 class VerifiedTenantOriginMiddlewareTests(TestCase):
+    def setUp(self):
+        self.tenant = Consultancy.objects.create(name='Tenant A', slug='tenant-a')
+        self.client = APIClient()
+
     def test_cors_allows_only_exact_verified_tenant_origin(self):
         from django.http import HttpResponse
         from django.test import RequestFactory
