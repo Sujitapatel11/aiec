@@ -1658,20 +1658,21 @@ def manage_student_detail(request, pk):
             )
             return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
-        user = student.user
-        with transaction.atomic():
-            _write_security_audit_event(
-                request,
-                action='student.record.delete',
-                outcome='success',
-                target_type='student',
-                target_id=student.pk,
-                metadata={'reason_code': 'admin_initiated_hard_delete'},
-            )
-            student.delete()
-            if user:
-                user.delete()
-        return Response({'message': 'Student record deleted successfully.'})
+        # Permanent deletion is intentionally disabled until an approved
+        # retention workflow can coordinate legal holds, audit history,
+        # related records, and private object-storage cleanup.
+        _write_security_audit_event(
+            request,
+            action='student.record.delete',
+            outcome='denied',
+            target_type='student',
+            target_id=student.pk,
+            metadata={'reason_code': 'retention_workflow_not_implemented'},
+        )
+        return Response(
+            {'error': 'Permanent student deletion is disabled until the approved data-retention workflow is available.'},
+            status=status.HTTP_409_CONFLICT,
+        )
 
 
 @api_view(['POST'])
