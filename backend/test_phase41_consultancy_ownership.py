@@ -242,6 +242,30 @@ class ConsultancyOwnershipTests(TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+
+    def test_public_questionnaire_and_contact_route_to_requested_consultancy(self):
+        contact = self.client.post(
+            '/api/contact/',
+            {'name': 'Tenant B Contact', 'email': 'contact-b@example.test', 'phone': '444'},
+            format='json', HTTP_X_CONSULTANCY_SLUG='tenant-b',
+        )
+        self.assertEqual(contact.status_code, 201, contact.data)
+        self.assertEqual(Lead.objects.get(email='contact-b@example.test').consultancy_id, self.b.pk)
+
+        from unittest.mock import patch
+        with patch('api.views.get_ai_recommendations', return_value={'countries': [], 'courses': []}):
+            response = self.client.post(
+                '/api/questionnaire/',
+                {'name': 'Tenant B Questionnaire', 'email': 'questionnaire-b@example.test',
+                 'phone': '555', 'city': 'Birgunj', 'education_level': 'Bachelor',
+                 'field_of_interest': 'Engineering', 'preferred_countries': ['Canada'],
+                 'budget_range': '$20,000', 'english_proficiency': 'IELTS 6.5',
+                 'work_experience_years': 0, 'target_intake': 'Within 1 year'},
+                format='json', HTTP_X_CONSULTANCY_SLUG='tenant-b',
+            )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(Lead.objects.get(email='questionnaire-b@example.test').consultancy_id, self.b.pk)
+
     def test_student_can_only_list_own_applications(self):
         self.client.force_authenticate(user=self.student_user_a)
         response = self.client.get(f'/api/students/{self.student_b.pk}/applications/')
