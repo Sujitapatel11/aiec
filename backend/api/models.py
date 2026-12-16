@@ -828,7 +828,7 @@ class StudentDocument(models.Model):
 
     student = models.ForeignKey(StudentProfile, on_delete=models.CASCADE, related_name='documents')
     document_type = models.CharField(max_length=100, choices=DOCUMENT_TYPES, default='Other')
-    file_url = models.URLField(max_length=500)
+    file_url = models.URLField(max_length=500, blank=True, default='')
     public_id = models.CharField(max_length=200, blank=True, default='')
     storage_type = models.CharField(
         max_length=20,
