@@ -5,6 +5,7 @@ from .models import (
     CountryWorkflow, CountryWorkflowStep, ApplicationWorkflowProgress,
     CountryDocumentTemplate, CountryDocumentRequirement,
     Consultancy, ConsultancyMembership, ConsultancyDomain, ConsultancyWebsite,
+    UrmiNexusEarlyAccessRequest,
 )
 
 
@@ -234,3 +235,26 @@ class ConsultancyWebsiteAdmin(admin.ModelAdmin):
     list_filter = ['is_published']
     search_fields = ['consultancy__name', 'contact_email']
     readonly_fields = ['updated_at']
+
+
+
+@admin.register(UrmiNexusEarlyAccessRequest)
+class UrmiNexusEarlyAccessRequestAdmin(admin.ModelAdmin):
+    list_display = ['consultancy_name', 'contact_name', 'email', 'role', 'country', 'created_at']
+    search_fields = ['consultancy_name', 'contact_name', 'email']
+    list_filter = ['role', 'country', 'created_at']
+    readonly_fields = [
+        'contact_name', 'consultancy_name', 'email', 'role',
+        'country', 'message', 'consented_at', 'created_at',
+    ]
+    ordering = ['-created_at']
+    list_per_page = 50
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
