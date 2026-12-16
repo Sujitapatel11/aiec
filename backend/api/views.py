@@ -8,18 +8,23 @@ from django.contrib.auth import authenticate
 from django.utils import timezone
 from datetime import timedelta
 from django.db.models import Count, Q
+from django.db import transaction
+from django.http import HttpResponse
 from django.utils import timezone
 import secrets
 import os
 import threading
 import re
+import csv
+import io
 
 from .models import (
-    Lead, LeadActivity, Questionnaire, Country, Course, ConsultancyMembership,
+    Lead, LeadActivity, Questionnaire, Country, Course, Consultancy, ConsultancyMembership,
     StudentProfile, ProcessStep, Payment, VideoTestimonial, StudentDocument,
     DEFAULT_CHECKLIST_TEMPLATE, _get_default_checklist,
     CounsellingNote, FollowUp, Task, Appointment, Application, ApplicationOffer,
     ApplicationTimelineEvent,
+    SecurityAuditEvent, StudentDataRetentionRequest, StudentDataLegalHold,
     ApplicationWorkflowProgress, CountryWorkflowStep,
     ApplicationDocumentRequirement, CountryDocumentTemplate
 )
@@ -97,6 +102,445 @@ def _active_tenant_membership(request):
         request.user, request.headers.get('X-Consultancy-ID')
     )
 
+
+
+
+def _write_security_audit_event(request, action, outcome, target_type='', target_id='', metadata=None):
+    """Write minimal, allowlisted audit metadata for the active tenant."""
+    membership = _active_tenant_membership(request)
+    if not membership:
+        return None
+    supplied = metadata if isinstance(metadata, dict) else {}
+    allowed = {'source', 'reason_code', 'correlation_id', 'changed_fields'}
+    safe_metadata = {}
+    for key, value in supplied.items():
+        if key not in allowed:
+            continue
+        if isinstance(value, str):
+            safe_metadata[key] = value[:128]
+        elif (
+            key == 'changed_fields'
+            and isinstance(value, list)
+            and len(value) <= 20
+            and all(isinstance(item, str) and len(item) <= 64 for item in value)
+        ):
+            safe_metadata[key] = value
+    return SecurityAuditEvent.objects.create(
+        consultancy=membership.consultancy,
+        actor=request.user if request.user.is_authenticated else None,
+        action=action,
+        target_type=target_type[:64],
+        target_id=str(target_id)[:64] if target_id is not None else '',
+        outcome=outcome,
+        metadata=safe_metadata,
+    )
+
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def create_student_retention_request(request, student_id):
+    """A student may request action on their own data; tenant admins may submit on their behalf."""
+    try:
+        student = StudentProfile.objects.select_related('consultancy', 'user').get(pk=student_id)
+    except StudentProfile.DoesNotExist:
+        return Response({'error': 'Student record not found.'}, status=404)
+
+    membership = _active_tenant_membership(request)
+    is_self = student.user_id == request.user.id
+    is_tenant_admin = bool(
+        membership and membership.consultancy_id == student.consultancy_id
+        and membership.role in ('owner', 'admin')
+    )
+    if not (is_self or is_tenant_admin):
+        return Response({'error': 'You may only request retention action for your own record or as its consultancy admin.'}, status=403)
+
+    reason = request.data.get('reason', '')
+    if not isinstance(reason, str) or len(reason.strip()) < 10 or len(reason) > 1000:
+        return Response({'error': 'Provide a reason between 10 and 1000 characters.'}, status=400)
+
+    if StudentDataRetentionRequest.objects.filter(student=student, status='pending').exists():
+        return Response({'error': 'A pending retention request already exists.'}, status=409)
+
+    try:
+        with transaction.atomic():
+            retention_request = StudentDataRetentionRequest.objects.create(
+                consultancy=student.consultancy,
+                student=student,
+                requested_by=request.user,
+                reason=reason.strip(),
+            )
+            SecurityAuditEvent.objects.create(
+                consultancy=student.consultancy,
+                actor=request.user,
+                action='student.retention.request',
+                target_type='student',
+                target_id=str(student.pk),
+                outcome='requested',
+                metadata={'reason_code': 'student_data_retention_review_requested'},
+            )
+    except IntegrityError:
+        return Response({'error': 'A pending retention request already exists.'}, status=409)
+    response = Response({
+        'id': retention_request.pk,
+        'student_id': student.pk,
+        'status': retention_request.status,
+        'created_at': retention_request.created_at,
+        'message': 'Request submitted for review. No student data has been deleted.',
+    }, status=201)
+    response['Cache-Control'] = 'no-store, private'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def list_student_retention_requests(request):
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    rows = StudentDataRetentionRequest.objects.filter(
+        consultancy=membership.consultancy
+    ).select_related('student', 'requested_by', 'reviewed_by').order_by('-created_at')
+    status_filter = request.query_params.get('status')
+    if status_filter:
+        if status_filter not in dict(StudentDataRetentionRequest.STATUS_CHOICES):
+            return Response({'error': 'Invalid status filter.'}, status=400)
+        rows = rows.filter(status=status_filter)
+
+    from rest_framework.pagination import PageNumberPagination
+    paginator = PageNumberPagination()
+    paginator.page_size = 50
+    page = paginator.paginate_queryset(rows, request)
+    data = [{
+        'id': row.pk,
+        'student_id': row.student_id,
+        'student_name': row.student.full_name,
+        'requested_by_id': row.requested_by_id,
+        'reason': row.reason,
+        'status': row.status,
+        'reviewed_by_id': row.reviewed_by_id,
+        'review_note': row.review_note,
+        'reviewed_at': row.reviewed_at,
+        'created_at': row.created_at,
+    } for row in page]
+    response = paginator.get_paginated_response(data)
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    return response
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def review_student_retention_request(request, request_id):
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    decision = request.data.get('decision')
+    note = request.data.get('review_note', '')
+    if decision not in ('approved', 'rejected', 'on_hold'):
+        return Response({'error': 'Decision must be approved, rejected, or on_hold.'}, status=400)
+    if not isinstance(note, str) or len(note.strip()) < 5 or len(note) > 1000:
+        return Response({'error': 'A review note between 5 and 1000 characters is required.'}, status=400)
+
+    try:
+        with transaction.atomic():
+            row = StudentDataRetentionRequest.objects.select_for_update().get(
+                pk=request_id, consultancy=membership.consultancy
+            )
+            if row.status != 'pending':
+                return Response({'error': 'Only pending requests can be reviewed.'}, status=409)
+            if row.requested_by_id == request.user.id:
+                return Response({'error': 'The requester cannot review their own request.'}, status=403)
+
+            if StudentDataLegalHold.objects.filter(student=row.student, active=True).exists():
+                SecurityAuditEvent.objects.create(
+                    consultancy=membership.consultancy,
+                    actor=request.user,
+                    action='student.retention.review',
+                    target_type='student',
+                    target_id=str(row.student_id),
+                    outcome='denied',
+                    metadata={'reason_code': 'active_legal_hold_blocks_retention'},
+                )
+                return Response({'error': 'An active legal hold blocks retention processing.'}, status=409)
+
+
+            row.status = decision
+            row.reviewed_by = request.user
+            row.review_note = note.strip()
+            row.reviewed_at = timezone.now()
+            row.save(update_fields=['status', 'reviewed_by', 'review_note', 'reviewed_at', 'updated_at'])
+            SecurityAuditEvent.objects.create(
+                consultancy=membership.consultancy,
+                actor=request.user,
+                action='student.retention.review',
+                target_type='student',
+                target_id=str(row.student_id),
+                outcome='success' if decision in ('approved', 'rejected') else 'denied',
+                metadata={'reason_code': f'retention_request_{decision}'},
+            )
+    except StudentDataRetentionRequest.DoesNotExist:
+        return Response({'error': 'Retention request not found.'}, status=404)
+
+    response = Response({
+        'id': row.pk,
+        'student_id': row.student_id,
+        'status': row.status,
+        'reviewed_at': row.reviewed_at,
+        'message': (
+            'Approved for controlled processing only; no deletion was performed.'
+            if decision == 'approved' else 'Retention request review recorded.'
+        ),
+    })
+    response['Cache-Control'] = 'no-store, private'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def student_retention_preflight(request, student_id):
+    """Read-only inventory of student-linked records before any retention processing."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    try:
+        student = StudentProfile.objects.get(
+            pk=student_id, consultancy=membership.consultancy
+        )
+    except StudentProfile.DoesNotExist:
+        return Response({'error': 'Student record not found.'}, status=404)
+
+    applications = Application.objects.filter(student=student)
+    process_steps = ProcessStep.objects.filter(student=student)
+    documents = StudentDocument.objects.filter(student=student)
+    active_hold = StudentDataLegalHold.objects.filter(student=student, active=True).exists()
+
+    dependencies = {
+        'student_profile': 1,
+        'linked_user_account': 1 if student.user_id else 0,
+        'originating_lead_linked': bool(student.lead_id),
+        'applications': applications.count(),
+        'application_offers': ApplicationOffer.objects.filter(application__student=student).count(),
+        'application_timeline_events': ApplicationTimelineEvent.objects.filter(application__student=student).count(),
+        'application_workflow_progress': ApplicationWorkflowProgress.objects.filter(application__student=student).count(),
+        'application_document_requirements': ApplicationDocumentRequirement.objects.filter(application__student=student).count(),
+        'process_steps': process_steps.count(),
+        'payments': Payment.objects.filter(step__student=student).count(),
+        'student_documents': documents.count(),
+        'counselling_notes': CounsellingNote.objects.filter(student=student).count(),
+        'follow_ups': FollowUp.objects.filter(student=student).count(),
+        'tasks': Task.objects.filter(student=student).count(),
+        'appointments': Appointment.objects.filter(student=student).count(),
+        'retention_requests': StudentDataRetentionRequest.objects.filter(student=student).count(),
+        'legal_holds': StudentDataLegalHold.objects.filter(student=student).count(),
+    }
+    document_storage = {
+        'legacy_public': documents.filter(storage_type='legacy_public').count(),
+        'authenticated': documents.filter(storage_type='authenticated').count(),
+        'with_provider_public_id': documents.exclude(public_id='').count(),
+        'missing_provider_public_id': documents.filter(public_id='').count(),
+    }
+
+    SecurityAuditEvent.objects.create(
+        consultancy=membership.consultancy,
+        actor=request.user,
+        action='student.retention.preflight',
+        target_type='student',
+        target_id=str(student.pk),
+        outcome='success',
+        metadata={
+            'reason_code': 'read_only_retention_dependency_preflight',
+            'active_legal_hold': active_hold,
+            'linked_record_categories': len(dependencies),
+        },
+    )
+
+    response = Response({
+        'student_id': student.pk,
+        'dependencies': dependencies,
+        'document_storage': document_storage,
+        'active_legal_hold': active_hold,
+        'processing_allowed': False,
+        'blocking_reasons': [
+            'Retention processing is not implemented.',
+            'No approved retention schedule or jurisdictional policy is configured.',
+            'Document provider deletion and legacy public-object invalidation are not verified.',
+        ],
+        'message': 'Read-only inventory only. No records or files were modified.',
+    })
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    return response
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def place_student_legal_hold(request, student_id):
+    """Place a tenant-scoped legal hold; only consultancy owners/admins may do so."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    reason = request.data.get('reason', '')
+    if not isinstance(reason, str) or len(reason.strip()) < 10 or len(reason) > 1000:
+        return Response({'error': 'Provide a legal-hold reason between 10 and 1000 characters.'}, status=400)
+
+    try:
+        with transaction.atomic():
+            student = StudentProfile.objects.select_for_update().get(
+                pk=student_id, consultancy=membership.consultancy
+            )
+            if StudentDataLegalHold.objects.filter(student=student, active=True).exists():
+                return Response({'error': 'An active legal hold already exists.'}, status=409)
+            hold = StudentDataLegalHold.objects.create(
+                consultancy=membership.consultancy,
+                student=student,
+                reason=reason.strip(),
+                placed_by=request.user,
+            )
+            SecurityAuditEvent.objects.create(
+                consultancy=membership.consultancy,
+                actor=request.user,
+                action='student.legal_hold.place',
+                target_type='student',
+                target_id=str(student.pk),
+                outcome='success',
+                metadata={'reason_code': 'student_legal_hold_placed'},
+            )
+    except StudentProfile.DoesNotExist:
+        return Response({'error': 'Student record not found.'}, status=404)
+    except IntegrityError:
+        return Response({'error': 'An active legal hold already exists.'}, status=409)
+
+    response = Response({
+        'id': hold.pk, 'student_id': student.pk, 'active': hold.active,
+        'placed_at': hold.placed_at,
+        'message': 'Legal hold placed. Retention processing must remain blocked.',
+    }, status=201)
+    response['Cache-Control'] = 'no-store, private'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def list_student_legal_holds(request):
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    rows = StudentDataLegalHold.objects.filter(
+        consultancy=membership.consultancy
+    ).select_related('student', 'placed_by', 'released_by')
+    active_filter = request.query_params.get('active')
+    if active_filter is not None:
+        if active_filter not in ('true', 'false'):
+            return Response({'error': 'active must be true or false.'}, status=400)
+        rows = rows.filter(active=(active_filter == 'true'))
+
+    from rest_framework.pagination import PageNumberPagination
+    paginator = PageNumberPagination()
+    paginator.page_size = 50
+    page = paginator.paginate_queryset(rows, request)
+    data = [{
+        'id': row.pk, 'student_id': row.student_id,
+        'student_name': row.student.full_name, 'reason': row.reason,
+        'active': row.active, 'placed_by_id': row.placed_by_id,
+        'placed_at': row.placed_at, 'released_by_id': row.released_by_id,
+        'release_reason': row.release_reason, 'released_at': row.released_at,
+    } for row in page]
+    response = paginator.get_paginated_response(data)
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    return response
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def release_student_legal_hold(request, hold_id):
+    """Release a hold with a required reason; never purges or changes student data."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    reason = request.data.get('release_reason', '')
+    if not isinstance(reason, str) or len(reason.strip()) < 10 or len(reason) > 1000:
+        return Response({'error': 'Provide a release reason between 10 and 1000 characters.'}, status=400)
+
+    try:
+        with transaction.atomic():
+            hold = StudentDataLegalHold.objects.select_for_update().get(
+                pk=hold_id, consultancy=membership.consultancy
+            )
+            if not hold.active:
+                return Response({'error': 'This legal hold has already been released.'}, status=409)
+            hold.active = False
+            hold.released_by = request.user
+            hold.release_reason = reason.strip()
+            hold.released_at = timezone.now()
+            hold.save(update_fields=[
+                'active', 'released_by', 'release_reason', 'released_at'
+            ])
+            SecurityAuditEvent.objects.create(
+                consultancy=membership.consultancy,
+                actor=request.user,
+                action='student.legal_hold.release',
+                target_type='student',
+                target_id=str(hold.student_id),
+                outcome='success',
+                metadata={'reason_code': 'student_legal_hold_released'},
+            )
+    except StudentDataLegalHold.DoesNotExist:
+        return Response({'error': 'Legal hold not found.'}, status=404)
+
+    response = Response({
+        'id': hold.pk, 'student_id': hold.student_id, 'active': hold.active,
+        'released_at': hold.released_at,
+        'message': 'Legal hold released. No student data was deleted.',
+    })
+    response['Cache-Control'] = 'no-store, private'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def security_audit_events(request):
+    """Tenant-scoped, paginated audit log for owners and admins only."""
+    membership = _active_tenant_membership(request)
+    if not membership or membership.role not in ('owner', 'admin'):
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+
+    events = SecurityAuditEvent.objects.filter(
+        consultancy=membership.consultancy
+    ).select_related('actor').order_by('-created_at', '-id')
+
+    action_filter = request.query_params.get('action')
+    if action_filter:
+        if len(action_filter) > 64:
+            return Response({'error': 'Invalid action filter.'}, status=400)
+        events = events.filter(action=action_filter)
+
+    from rest_framework.pagination import PageNumberPagination
+    paginator = PageNumberPagination()
+    paginator.page_size = 50
+    page = paginator.paginate_queryset(events, request)
+    results = [{
+        'id': event.pk,
+        'action': event.action,
+        'target_type': event.target_type,
+        'target_id': event.target_id,
+        'outcome': event.outcome,
+        'metadata': event.metadata,
+        'actor_id': event.actor_id,
+        'created_at': event.created_at,
+    } for event in page]
+    response = paginator.get_paginated_response(results)
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 def _has_tenant_role(request, *roles):
     membership = _active_tenant_membership(request)
@@ -917,7 +1361,12 @@ def admin_logout(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def submit_questionnaire(request):
-    serializer = QuestionnaireCreateSerializer(data=request.data)
+    consultancy = _public_consultancy_for_request(request)
+    if not consultancy:
+        return Response({'error': 'Unknown or inactive consultancy.'}, status=404)
+    serializer = QuestionnaireCreateSerializer(
+        data=request.data, context={'consultancy': consultancy}
+    )
     if not serializer.is_valid():
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -945,11 +1394,15 @@ def submit_questionnaire(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def contact_inquiry(request):
+    consultancy = _public_consultancy_for_request(request)
+    if not consultancy:
+        return Response({'error': 'Unknown or inactive consultancy.'}, status=404)
     name = request.data.get('name', '')
     phone = request.data.get('phone', '')
     if not all([name, phone]):
         return Response({'error': 'Name and phone are required.'}, status=400)
     lead = Lead.objects.create(
+        consultancy=consultancy,
         name=name,
         email=request.data.get('email', ''),
         phone=phone,
@@ -970,6 +1423,14 @@ def profile_recommend(request):
     return Response({'success': True, 'input_profile': profile, 'recommendation': recommendation})
 
 
+def _public_consultancy_for_request(request):
+    """Resolve public intake tenant by slug; legacy traffic stays on AIEC."""
+    slug = request.headers.get('X-Consultancy-Slug') or request.query_params.get('consultancy') or 'aiec'
+    if not isinstance(slug, str) or not re.fullmatch(r'[a-z0-9-]{1,80}', slug):
+        return None
+    return Consultancy.objects.filter(slug=slug, is_active=True).first()
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def capture_lead(request):
@@ -977,7 +1438,11 @@ def capture_lead(request):
     if not serializer.is_valid():
         return Response({'error': 'Invalid input', 'details': serializer.errors}, status=400)
     data = serializer.validated_data
+    consultancy = _public_consultancy_for_request(request)
+    if not consultancy:
+        return Response({'error': 'Unknown or inactive consultancy.'}, status=404)
     lead, created = Lead.objects.update_or_create(
+        consultancy=consultancy,
         email=data['email'],
         defaults={
             'name':                 data['name'],
@@ -1057,7 +1522,11 @@ def chat_counsellor(request):
         email = collected.get('email', '')
         phone = collected.get('phone', '')
         if email:
+            consultancy = _public_consultancy_for_request(request)
+            if not consultancy:
+                return Response({'error': 'Unknown or inactive consultancy.'}, status=404)
             Lead.objects.update_or_create(
+                consultancy=consultancy,
                 email=email,
                 defaults={
                     'name':   name,
@@ -1375,6 +1844,121 @@ def manage_students(request):
     })
 
 
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def export_student_data(request, pk):
+    """Generate a minimized CSV export for the student or authorized tenant staff."""
+    try:
+        student = StudentProfile.objects.select_related(
+            'user', 'consultancy'
+        ).get(pk=pk)
+    except StudentProfile.DoesNotExist:
+        return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    membership = _active_tenant_membership(request)
+    is_student_owner = student.user_id == request.user.id
+    is_tenant_admin = bool(
+        membership
+        and membership.consultancy_id == student.consultancy_id
+        and membership.role in ('owner', 'admin')
+    )
+    is_assigned_staff = bool(
+        membership
+        and membership.consultancy_id == student.consultancy_id
+        and membership.role == 'staff'
+        and (
+            student.enrolled_by_id == request.user.id
+            or student.lead and student.lead.assigned_to_id == request.user.id
+        )
+    )
+    if not (is_student_owner or is_tenant_admin or is_assigned_staff):
+        return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    application_qs = student.applications.order_by('id')
+    if application_qs.count() > 500:
+        if membership:
+            _write_security_audit_event(
+                request, action='student.data.export', outcome='failure',
+                target_type='student', target_id=student.pk,
+                metadata={'reason_code': 'export_record_limit_exceeded'},
+            )
+        else:
+            SecurityAuditEvent.objects.create(
+                consultancy=student.consultancy, actor=request.user,
+                action='student.data.export', target_type='student',
+                target_id=str(student.pk), outcome='failure',
+                metadata={'reason_code': 'export_record_limit_exceeded'},
+            )
+        return Response({'error': 'Export exceeds the supported application limit.'}, status=413)
+
+    def safe_csv_value(value):
+        if value is None:
+            return ''
+        text_value = str(value)
+        if text_value.lstrip(' \\t\\r\\n').startswith(('=', '+', '-', '@')) or text_value.startswith(('\\t', '\\r', '\\n')):
+            return "'" + text_value
+        return text_value
+
+    output = io.StringIO(newline='')
+    writer = csv.writer(output)
+    writer.writerow([
+        'record_type', 'student_id', 'full_name', 'email', 'phone',
+        'destination_country', 'enrollment_date', 'student_status',
+        'university_name', 'course_name', 'application_country',
+        'application_status', 'intake', 'applied_date', 'deadline',
+    ])
+    applications = list(application_qs.values(
+        'university_name', 'course_name', 'country_name', 'status',
+        'intake', 'applied_date', 'deadline',
+    ))
+    base = [
+        safe_csv_value(student.student_id), safe_csv_value(student.full_name),
+        safe_csv_value(student.user.email), safe_csv_value(student.phone),
+        safe_csv_value(student.destination_country), student.enrollment_date.isoformat(),
+        safe_csv_value(student.status),
+    ]
+    if applications:
+        for application in applications:
+            writer.writerow([
+                'application' if application else 'student', *base,
+                safe_csv_value(application['university_name']),
+                safe_csv_value(application['course_name']),
+                safe_csv_value(application['country_name']),
+                safe_csv_value(application['status']),
+                safe_csv_value(application['intake']),
+                application['applied_date'].isoformat() if application['applied_date'] else '',
+                application['deadline'].isoformat() if application['deadline'] else '',
+            ])
+    else:
+        writer.writerow(['student', *base, '', '', '', '', '', '', ''])
+
+    if membership:
+        _write_security_audit_event(
+            request, action='student.data.export', outcome='success',
+            target_type='student', target_id=student.pk,
+            metadata={'source': 'authorized_tenant_export'},
+        )
+    else:
+        SecurityAuditEvent.objects.create(
+            consultancy=student.consultancy,
+            actor=request.user,
+            action='student.data.export',
+            target_type='student',
+            target_id=str(student.pk),
+            outcome='success',
+            metadata={'source': 'student_self_service'},
+        )
+
+    response = HttpResponse(output.getvalue(), content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="student-{student.pk}-data.csv"'
+    response['Cache-Control'] = 'no-store, private'
+    response['Pragma'] = 'no-cache'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
+
+
 @api_view(['GET', 'PATCH', 'DELETE'])
 @permission_classes([IsAuthenticated])
 def manage_student_detail(request, pk):
@@ -1416,20 +2000,47 @@ def manage_student_detail(request, pk):
         serializer = StudentProfileUpdateSerializer(student, data=request.data, partial=True)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        changed_fields = list(serializer.validated_data.keys())
         serializer.save()
+        _write_security_audit_event(
+            request,
+            action='student.profile.update',
+            outcome='success',
+            target_type='student',
+            target_id=student.pk,
+            metadata={'changed_fields': changed_fields},
+        )
         # Return full profile (with steps, documents, totals) after update
         return Response(StudentProfileSerializer(student).data)
 
     if request.method == 'DELETE':
         # DELETE IS ADMIN ONLY (least-privilege rule)
         if membership.role not in ('owner', 'admin'):
+            _write_security_audit_event(
+                request,
+                action='student.record.delete',
+                outcome='denied',
+                target_type='student',
+                target_id=student.pk,
+                metadata={'reason_code': 'insufficient_role'},
+            )
             return Response({'error': 'Delete action requires consultancy admin permissions.'}, status=403)
 
-        user = student.user
-        student.delete()
-        if user:
-            user.delete()
-        return Response({'message': 'Student record deleted successfully.'})
+        # Permanent deletion is intentionally disabled until an approved
+        # retention workflow can coordinate legal holds, audit history,
+        # related records, and private object-storage cleanup.
+        _write_security_audit_event(
+            request,
+            action='student.record.delete',
+            outcome='denied',
+            target_type='student',
+            target_id=student.pk,
+            metadata={'reason_code': 'retention_workflow_not_implemented'},
+        )
+        return Response(
+            {'error': 'Permanent student deletion is disabled until the approved data-retention workflow is available.'},
+            status=status.HTTP_409_CONFLICT,
+        )
 
 
 @api_view(['POST'])
@@ -2119,11 +2730,28 @@ def download_student_document(request, pk):
         authorized = profiles.filter(pk=student.pk).exists()
 
     if not authorized:
+        SecurityAuditEvent.objects.create(
+            consultancy=student.consultancy,
+            actor=request.user,
+            action='student.document.download',
+            target_type='student_document',
+            target_id=str(document.pk),
+            outcome='denied',
+        )
         response = Response({'error': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
         response['Cache-Control'] = cache_control
         return response
 
     if document.storage_type != 'authenticated':
+        SecurityAuditEvent.objects.create(
+            consultancy=student.consultancy,
+            actor=request.user,
+            action='student.document.download',
+            target_type='student_document',
+            target_id=str(document.pk),
+            outcome='failure',
+            metadata={'reason_code': 'legacy_storage_not_migrated'},
+        )
         response = Response(
             {'error': 'This legacy document must be migrated before secure download.'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -2138,6 +2766,15 @@ def download_student_document(request, pk):
             expires_in_seconds=300,
         )
     except Exception:
+        SecurityAuditEvent.objects.create(
+            consultancy=student.consultancy,
+            actor=request.user,
+            action='student.document.download',
+            target_type='student_document',
+            target_id=str(document.pk),
+            outcome='failure',
+            metadata={'reason_code': 'secure_delivery_unavailable'},
+        )
         response = Response(
             {'error': 'Secure document delivery is temporarily unavailable.'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -2145,6 +2782,14 @@ def download_student_document(request, pk):
         response['Cache-Control'] = cache_control
         return response
 
+    SecurityAuditEvent.objects.create(
+        consultancy=student.consultancy,
+        actor=request.user,
+        action='student.document.download',
+        target_type='student_document',
+        target_id=str(document.pk),
+        outcome='success',
+    )
     response = Response({'download_url': download_url, 'expires_in_seconds': 300})
     response['Cache-Control'] = cache_control
     response['Referrer-Policy'] = 'no-referrer'
@@ -2184,6 +2829,14 @@ def verify_student_document(request, pk):
         doc.rejection_reason = ''
 
     doc.save()
+    _write_security_audit_event(
+        request,
+        action='student.document.verify',
+        outcome='success',
+        target_type='student_document',
+        target_id=doc.pk,
+        metadata={'reason_code': new_status},
+    )
     return Response(StudentDocumentSerializer(doc).data)
 
 
@@ -2209,12 +2862,31 @@ def delete_student_document(request, pk):
         doc.public_id,
         storage_type=doc.storage_type,
     ):
+        _write_security_audit_event(
+            request,
+            action='student.document.delete',
+            outcome='failure',
+            target_type='student_document',
+            target_id=doc.pk,
+            metadata={'reason_code': 'storage_delete_unconfirmed'},
+        )
         return Response(
             {'error': 'Document storage deletion could not be confirmed. The record was retained.'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    doc.delete()
+    consultancy_id = doc.student.consultancy_id
+    document_id = doc.pk
+    with transaction.atomic():
+        doc.delete()
+        SecurityAuditEvent.objects.create(
+            consultancy_id=consultancy_id,
+            actor=request.user,
+            action='student.document.delete',
+            target_type='student_document',
+            target_id=str(document_id),
+            outcome='success',
+        )
     return Response({'message': 'Student document deleted successfully.'})
 
 

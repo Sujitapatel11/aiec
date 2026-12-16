@@ -1,4 +1,5 @@
 import os
+import csv
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "aiec.settings")
 
@@ -13,7 +14,7 @@ from unittest.mock import patch
 from api.models import (
     Application, ApplicationDocumentRequirement, ApplicationOffer, Consultancy,
     ConsultancyMembership, Country, CountryDocumentRequirement,
-    CountryDocumentTemplate, StudentDocument, StudentProfile,
+    CountryDocumentTemplate, SecurityAuditEvent, StudentDocument, StudentProfile,
 )
 from api.serializers import (
     ApplicationDocumentRequirementSerializer, ApplicationOfferSerializer,
@@ -57,6 +58,94 @@ class PrivateStudentDocumentAccessTests(TestCase):
             file_name="passport.pdf",
             uploaded_by=self.student_user,
         )
+
+
+    def test_student_profile_update_creates_minimal_audit_event(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.patch(
+            f"/api/students/{self.student.pk}/",
+            {"phone": "9800000099", "notes": "Updated by test"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        event = SecurityAuditEvent.objects.get(action="student.profile.update")
+        self.assertEqual(event.consultancy_id, self.consultancy.id)
+        self.assertEqual(event.actor_id, self.staff.id)
+        self.assertEqual(event.target_id, str(self.student.pk))
+        self.assertEqual(set(event.metadata["changed_fields"]), {"phone", "notes"})
+
+    def test_staff_student_delete_is_denied_and_audited(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.delete(f"/api/students/{self.student.pk}/")
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(StudentProfile.objects.filter(pk=self.student.pk).exists())
+        event = SecurityAuditEvent.objects.get(action="student.record.delete")
+        self.assertEqual(event.outcome, "denied")
+        self.assertEqual(event.metadata, {"reason_code": "insufficient_role"})
+
+    def test_admin_student_delete_is_blocked_until_retention_processing_exists(self):
+        self.client.force_authenticate(user=self.admin)
+        student_id = self.student.pk
+        user_id = self.student.user_id
+        response = self.client.delete(f"/api/students/{student_id}/")
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(StudentProfile.objects.filter(pk=student_id).exists())
+        self.assertTrue(User.objects.filter(pk=user_id).exists())
+        event = SecurityAuditEvent.objects.get(action="student.record.delete")
+        self.assertEqual(event.outcome, "denied")
+        self.assertEqual(event.target_id, str(student_id))
+        self.assertEqual(event.actor_id, self.admin.id)
+        self.assertEqual(event.metadata, {"reason_code": "retention_workflow_not_implemented"})
+
+
+    def test_student_can_export_own_minimized_data_and_export_is_audited(self):
+        self.client.force_authenticate(user=self.student_user)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/csv", response["Content-Type"])
+        self.assertIn("attachment;", response["Content-Disposition"])
+        self.assertEqual(response["Cache-Control"], "no-store, private")
+        self.assertIn("Private Document Student", response.content.decode())
+        self.assertNotIn("notes", response.content.decode().lower())
+        self.assertNotIn("storage.example.test", response.content.decode())
+        event = SecurityAuditEvent.objects.get(action="student.data.export")
+        self.assertEqual(event.outcome, "success")
+        self.assertEqual(event.actor_id, self.student_user.id)
+
+    def test_export_neutralizes_spreadsheet_formula_cells(self):
+        self.student.full_name = "=HYPERLINK(\"https://attacker.example\",\"click\")"
+        self.student.save(update_fields=["full_name"])
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        body = response.content.decode()
+        self.assertEqual(response.status_code, 200)
+        rows = list(csv.reader(body.splitlines()))
+        self.assertEqual(rows[1][2], "'=HYPERLINK(\"https://attacker.example\",\"click\")")
+
+    def test_student_cannot_export_another_students_data(self):
+        self.client.force_authenticate(user=self.other_student_user)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(SecurityAuditEvent.objects.filter(action="student.data.export").exists())
+
+    def test_assigned_staff_can_export_only_assigned_student_data(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        self.assertEqual(response.status_code, 200)
+        event = SecurityAuditEvent.objects.get(action="student.data.export")
+        self.assertEqual(event.consultancy_id, self.consultancy.id)
+        self.assertEqual(event.actor_id, self.staff.id)
+
+    def test_export_does_not_include_private_document_urls_or_internal_notes(self):
+        self.student.notes = "Internal counselling note must not leak"
+        self.student.save(update_fields=["notes"])
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        body = response.content.decode()
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Internal counselling note", body)
+        self.assertNotIn("private/passport", body)
+        self.assertNotIn("storage.example.test", body)
 
     def test_document_serializer_never_returns_storage_url_or_provider_id(self):
         data = StudentDocumentSerializer(self.document).data
@@ -126,11 +215,17 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.data["error"], "This legacy document must be migrated before secure download.")
         self.assertIn("no-store", response["Cache-Control"])
+        event = SecurityAuditEvent.objects.get(action='student.document.download')
+        self.assertEqual(event.outcome, 'failure')
+        self.assertEqual(event.metadata, {'reason_code': 'legacy_storage_not_migrated'})
 
     def test_student_cannot_request_another_students_document(self):
         self.client.force_authenticate(user=self.other_student_user)
         response = self.client.get(f"/api/documents/{self.document.pk}/download/")
         self.assertEqual(response.status_code, 404)
+        event = SecurityAuditEvent.objects.get(action='student.document.download')
+        self.assertEqual(event.outcome, 'denied')
+        self.assertEqual(event.consultancy_id, self.consultancy.id)
 
     def test_assigned_staff_is_authorized_but_endpoint_fails_closed(self):
         self.client.force_authenticate(user=self.staff)
@@ -181,6 +276,10 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.assertEqual(response.data["expires_in_seconds"], 300)
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        event = SecurityAuditEvent.objects.get(action='student.document.download')
+        self.assertEqual(event.outcome, 'success')
+        self.assertEqual(event.actor_id, self.student_user.id)
+        self.assertEqual(event.target_id, str(self.document.id))
         generate.assert_called_once_with(
             self.document.public_id,
             self.document.file_name,
@@ -200,3 +299,6 @@ class PrivateStudentDocumentAccessTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("download_url", response.data)
         self.assertIn("no-store", response["Cache-Control"])
+        event = SecurityAuditEvent.objects.get(action='student.document.download')
+        self.assertEqual(event.outcome, 'failure')
+        self.assertEqual(event.metadata, {'reason_code': 'secure_delivery_unavailable'})

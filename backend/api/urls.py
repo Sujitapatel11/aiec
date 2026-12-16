@@ -12,6 +12,14 @@ router.register('tasks', views.TaskViewSet)
 router.register('appointments', views.AppointmentViewSet)
 
 urlpatterns = [
+    path('students/<int:student_id>/retention-requests/', views.create_student_retention_request),
+    path('security/retention-requests/', views.list_student_retention_requests),
+    path('security/retention-requests/<int:request_id>/review/', views.review_student_retention_request),
+    path('students/<int:student_id>/retention-preflight/', views.student_retention_preflight),
+    path('students/<int:student_id>/legal-holds/', views.place_student_legal_hold),
+    path('security/legal-holds/', views.list_student_legal_holds),
+    path('security/legal-holds/<int:hold_id>/release/', views.release_student_legal_hold),
+    path('security/audit-events/', views.security_audit_events),
     path('', include(router.urls)),
     path('questionnaire/', views.submit_questionnaire),
     path('contact/', views.contact_inquiry),
@@ -32,6 +40,7 @@ urlpatterns = [
     # Student Enrollment & Process Tracking
     path('students/enroll/', views.enroll_student),
     path('students/', views.manage_students),
+    path('students/<int:pk>/export/', views.export_student_data),
     path('students/<int:pk>/', views.manage_student_detail),          # GET + PATCH + DELETE
     path('students/<int:student_id>/steps/', views.add_process_step),
     path('steps/<int:step_id>/', views.manage_process_step_detail),

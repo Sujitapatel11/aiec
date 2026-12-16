@@ -972,3 +972,134 @@ class Appointment(models.Model):
 
     class Meta:
         ordering = ['appointment_date', '-created_at']
+
+
+class SecurityAuditEvent(models.Model):
+    """Tenant-scoped audit record for sensitive application actions."""
+
+    OUTCOME_CHOICES = [
+        ('success', 'Success'),
+        ('denied', 'Denied'),
+        ('failure', 'Failure'),
+        ('requested', 'Requested'),
+    ]
+
+    consultancy = models.ForeignKey(
+        Consultancy, on_delete=models.PROTECT, related_name='security_audit_events'
+    )
+    actor = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='security_audit_events',
+    )
+    action = models.CharField(max_length=64, db_index=True)
+    target_type = models.CharField(max_length=64, blank=True)
+    target_id = models.CharField(max_length=64, blank=True)
+    outcome = models.CharField(max_length=16, choices=OUTCOME_CHOICES, db_index=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['consultancy', '-created_at'], name='sec_audit_tenant_time_idx'),
+            models.Index(fields=['consultancy', 'action', '-created_at'], name='sec_audit_tenant_action_idx'),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError('Security audit events are append-only.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError('Security audit events cannot be deleted through the model API.')
+
+    def __str__(self):
+        return f"{self.consultancy_id}:{self.action}:{self.outcome}"
+
+
+class StudentDataLegalHold(models.Model):
+    """Explicit, auditable hold that blocks retention processing for a student."""
+
+    consultancy = models.ForeignKey(
+        Consultancy, on_delete=models.PROTECT, related_name='student_legal_holds'
+    )
+    student = models.ForeignKey(
+        StudentProfile, on_delete=models.PROTECT, related_name='legal_holds'
+    )
+    reason = models.TextField(max_length=1000)
+    placed_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, related_name='placed_student_legal_holds'
+    )
+    placed_at = models.DateTimeField(default=timezone.now)
+    active = models.BooleanField(default=True, db_index=True)
+    released_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='released_student_legal_holds'
+    )
+    release_reason = models.TextField(blank=True, max_length=1000)
+    released_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-placed_at', '-id']
+        indexes = [
+            models.Index(fields=['consultancy', 'active', '-placed_at'], name='legal_hold_tenant_active_idx'),
+            models.Index(fields=['student', 'active'], name='legal_hold_student_active_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['student'],
+                condition=models.Q(active=True),
+                name='uniq_active_student_legal_hold',
+            ),
+        ]
+
+    def __str__(self):
+        return f"Legal hold {self.pk} for student {self.student_id} ({'active' if self.active else 'released'})"
+
+
+class StudentDataRetentionRequest(models.Model):
+    """A reviewed request; approval never triggers automatic data destruction."""
+
+    STATUS_CHOICES = [
+        ('pending', 'Pending Review'),
+        ('approved', 'Approved for Controlled Processing'),
+        ('rejected', 'Rejected'),
+        ('on_hold', 'On Legal Hold'),
+    ]
+
+    consultancy = models.ForeignKey(
+        Consultancy, on_delete=models.PROTECT, related_name='retention_requests'
+    )
+    student = models.ForeignKey(
+        StudentProfile, on_delete=models.PROTECT, related_name='retention_requests'
+    )
+    requested_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, related_name='student_retention_requests'
+    )
+    reason = models.TextField(max_length=1000)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='pending', db_index=True)
+    reviewed_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='reviewed_student_retention_requests'
+    )
+    review_note = models.TextField(blank=True, max_length=1000)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['consultancy', 'status', '-created_at'], name='retention_tenant_status_idx'),
+            models.Index(fields=['student', 'status'], name='retention_student_status_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['student'],
+                condition=models.Q(status='pending'),
+                name='uniq_pending_student_retention',
+            ),
+        ]
+
+    def __str__(self):
+        return f"Retention request {self.pk} for student {self.student_id} ({self.status})"
