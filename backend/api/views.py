@@ -6,6 +6,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.authtoken.models import Token
 from django.contrib.auth import authenticate
 from django.utils import timezone
+from django.core.validators import validate_email
+from django.core.exceptions import ValidationError
 from datetime import timedelta
 from django.db.models import Count, Q
 from django.db import transaction
@@ -26,7 +28,7 @@ from .models import (
     ApplicationTimelineEvent,
     SecurityAuditEvent, StudentDataRetentionRequest, StudentDataLegalHold,
     ApplicationWorkflowProgress, CountryWorkflowStep,
-    ApplicationDocumentRequirement, CountryDocumentTemplate
+    ApplicationDocumentRequirement, CountryDocumentTemplate, UrmiNexusEarlyAccessRequest
 )
 from .serializers import (
     LeadSerializer, LeadDetailSerializer, LeadActivitySerializer, StaffUserSerializer,
@@ -1411,6 +1413,57 @@ def contact_inquiry(request):
     )
     send_lead_notification({'name': name, 'email': lead.email, 'phone': phone, 'source': 'contact_form'})
     return Response({'lead_id': lead.id, 'message': 'Inquiry received!'}, status=201)
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+@throttle_classes([ScopedRateThrottle])
+def submit_urminexus_early_access(request):
+    """Collect limited business contact details for the UrmiNexus beta waitlist."""
+    request.throttle_scope = 'urminexus_early_access'
+    data = request.data
+    # Honeypot: bots receive a generic success response; no record is created.
+    if str(data.get('website', '')).strip():
+        return Response({'message': 'Thanks. Your interest has been received.'}, status=200)
+
+    name = str(data.get('name') or '').strip()
+    consultancy = str(data.get('consultancy') or '').strip()
+    email = str(data.get('email') or '').strip().lower()
+    role = str(data.get('role') or '').strip()
+    country = str(data.get('country') or '').strip()
+    message = str(data.get('message') or '').strip()
+    consent = data.get('consent') is True
+
+    if not all((name, consultancy, email, role)) or not consent:
+        return Response(
+            {'error': 'Name, consultancy, email, role and consent are required.'},
+            status=400,
+        )
+    if len(name) > 120 or len(consultancy) > 180 or len(role) > 80 or len(country) > 80 or len(message) > 1000:
+        return Response({'error': 'One or more fields exceed the allowed length.'}, status=400)
+    try:
+        validate_email(email)
+    except ValidationError:
+        return Response({'error': 'Enter a valid business email address.'}, status=400)
+
+    try:
+        UrmiNexusEarlyAccessRequest.objects.create(
+            contact_name=name,
+            consultancy_name=consultancy,
+            email=email,
+            role=role,
+            country=country,
+            message=message,
+            consented_at=timezone.now(),
+        )
+    except Exception as exc:
+        from django.db import IntegrityError
+        if isinstance(exc, IntegrityError):
+            # Avoid disclosing whether an address is already on the list.
+            return Response({'message': 'Thanks. Your interest has been received.'}, status=200)
+        raise
+
+    return Response({'message': 'Thanks. Your interest has been received.'}, status=201)
+
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
