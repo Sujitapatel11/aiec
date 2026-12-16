@@ -91,8 +91,8 @@ class PrivateStudentDocumentAccessTests(TestCase):
         event = SecurityAuditEvent.objects.get(action="student.record.delete")
         self.assertEqual(event.outcome, "success")
         self.assertEqual(event.target_id, str(student_id))
-        # User deletion sets the audit actor to NULL; event remains retained.
-        self.assertIsNone(event.actor_id)
+        # The actor is the admin performing deletion, not the deleted student.
+        self.assertEqual(event.actor_id, self.admin.id)
 
 
     def test_student_can_export_own_minimized_data_and_export_is_audited(self):
@@ -108,6 +108,16 @@ class PrivateStudentDocumentAccessTests(TestCase):
         event = SecurityAuditEvent.objects.get(action="student.data.export")
         self.assertEqual(event.outcome, "success")
         self.assertEqual(event.actor_id, self.student_user.id)
+
+    def test_export_neutralizes_spreadsheet_formula_cells(self):
+        self.student.full_name = "=HYPERLINK(\"https://attacker.example\",\"click\")"
+        self.student.save(update_fields=["full_name"])
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(f"/api/students/{self.student.pk}/export/")
+        body = response.content.decode()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("'=HYPERLINK(", body)
+        self.assertNotIn("=HYPERLINK(", body)
 
     def test_student_cannot_export_another_students_data(self):
         self.client.force_authenticate(user=self.other_student_user)
