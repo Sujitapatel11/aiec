@@ -1,6 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from . import views
+from . import urminexus_signup
 
 router = DefaultRouter()
 router.register('leads', views.LeadViewSet)
@@ -12,6 +13,7 @@ router.register('tasks', views.TaskViewSet)
 router.register('appointments', views.AppointmentViewSet)
 
 urlpatterns = [
+    path('public/consultancy-signup/', urminexus_signup.request_consultancy_workspace),
     path('', include(router.urls)),
     path('questionnaire/', views.submit_questionnaire),
     path('contact/', views.contact_inquiry),
