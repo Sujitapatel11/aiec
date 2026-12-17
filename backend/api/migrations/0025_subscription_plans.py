@@ -42,7 +42,7 @@ class Migration(migrations.Migration):
         ], options={'ordering': ['monthly_price', 'key']}),
         migrations.CreateModel(name='PlanEntitlement', fields=[
             ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-            ('key', models.SlugField(max_length=80)), ('value', models.JSONField(default=False)),
+            ('key', models.SlugField(max_length=80)), ('value', models.JSONField(default=bool)),
             ('plan', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='entitlements', to='api.plan')),
         ], options={'ordering': ['key']}),
         migrations.CreateModel(name='Subscription', fields=[
