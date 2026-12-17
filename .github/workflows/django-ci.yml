@@ -8,6 +8,7 @@ on:
       - infra/render-free-compatibility-audit
       - security/student-data-privacy-retention-pr8-base
       - feature/tenant-domain-onboarding-pr9-stack
+      - feature/tenant-domain-onboarding-pr9-stack
       - feature/urminexus-marketing-landing
     paths:
       - "backend/**"
