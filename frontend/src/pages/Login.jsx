@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { useNavigate, Navigate, Link } from 'react-router-dom'
+import { useNavigate, Navigate, Link, useLocation } from 'react-router-dom'
 import { adminLogin, requestPasswordReset } from '../api'
 
 const MAX_ATTEMPTS = 5
@@ -28,6 +28,8 @@ export default function Login() {
   })
   const [countdown, setCountdown]       = useState(0)
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const isAiecLogin = pathname.startsWith('/aiec')
 
   // Redirect if already logged in
   const existingToken = localStorage.getItem('aiec_token')
@@ -154,16 +156,16 @@ export default function Login() {
       
       {/* Top Brand Header */}
       <header className="max-w-md w-full flex items-center justify-between pt-2">
-        <Link to="/" className="flex items-center gap-2.5 group">
+        <Link to={isAiecLogin ? "/aiec" : "/"} className="flex items-center gap-2.5 group">
           <div className="bg-white/95 backdrop-blur rounded-2xl p-1.5 shadow-lg border border-amber-400/30 group-hover:scale-105 transition-transform">
-            <img src="/logo.png" alt="AIEC Logo" className="h-9 w-auto object-contain" />
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-slate-950 text-cyan-300"><span className="text-lg font-black">U</span></span>
           </div>
           <div>
             <p className="text-white font-extrabold text-xs sm:text-sm tracking-tight leading-tight">
-              Aaradhya International
+              UrmiNexus
             </p>
             <p className="text-amber-400 text-[10px] font-semibold tracking-wide">
-              Education Consultancy
+              Consultancy Workspace
             </p>
           </div>
         </Link>
@@ -184,15 +186,15 @@ export default function Login() {
           <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 px-5 sm:px-8 pt-8 pb-6 text-center text-white relative">
             <div className="flex justify-center mb-3">
               <div className="bg-white rounded-2xl p-2 shadow-lg border border-amber-400/40">
-                <img src="/logo.png" alt="AIEC Logo" className="h-12 w-auto object-contain" />
+                <span className="grid h-12 w-12 place-items-center rounded-xl bg-slate-950 text-cyan-300"><span className="text-2xl font-black">U</span></span>
               </div>
             </div>
 
             <p className="text-amber-300 text-[11px] font-bold uppercase tracking-wider mb-0.5">
-              UrmiNexus Portal · AIEC Tenant
+              {isAiecLogin ? "AIEC Workspace" : "UrmiNexus Workspace"}
             </p>
             <h1 className="text-xl font-extrabold text-white">
-              Account Login
+              Workspace Login
             </h1>
             <p className="text-blue-200/80 text-xs mt-1">
               Select your role and enter credentials to continue

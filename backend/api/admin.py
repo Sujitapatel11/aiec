@@ -5,6 +5,7 @@ from .models import (
     CountryWorkflow, CountryWorkflowStep, ApplicationWorkflowProgress,
     CountryDocumentTemplate, CountryDocumentRequirement,
     Consultancy, ConsultancyMembership, ConsultancyDomain, ConsultancyWebsite,
+    UrmiNexusEarlyAccessRequest,
 )
 
 
@@ -206,6 +207,28 @@ class ApplicationOfferAdmin(admin.ModelAdmin):
 
 @admin.register(Consultancy)
 class ConsultancyAdmin(admin.ModelAdmin):
+    actions = ['approve_workspace_requests']
+
+    @admin.action(description='Approve selected pending workspaces and activate owner accounts')
+    def approve_workspace_requests(self, request, queryset):
+        from django.db import transaction
+        approved = 0
+        for consultancy in queryset.filter(is_active=False):
+            with transaction.atomic():
+                consultancy.is_active = True
+                consultancy.save(update_fields=['is_active', 'updated_at'])
+                owners = ConsultancyMembership.objects.select_related('user').filter(
+                    consultancy=consultancy, role='owner'
+                )
+                for membership in owners:
+                    membership.is_active = True
+                    membership.save(update_fields=['is_active'])
+                    if not membership.user.is_active:
+                        membership.user.is_active = True
+                        membership.user.save(update_fields=['is_active'])
+                approved += 1
+        self.message_user(request, f'{approved} workspace(s) approved. Verify a custom domain before publishing the website.')
+
     list_display = ['name', 'slug', 'is_active', 'created_at']
     list_filter = ['is_active']
     search_fields = ['name', 'slug']
@@ -234,3 +257,26 @@ class ConsultancyWebsiteAdmin(admin.ModelAdmin):
     list_filter = ['is_published']
     search_fields = ['consultancy__name', 'contact_email']
     readonly_fields = ['updated_at']
+
+
+
+@admin.register(UrmiNexusEarlyAccessRequest)
+class UrmiNexusEarlyAccessRequestAdmin(admin.ModelAdmin):
+    list_display = ['consultancy_name', 'contact_name', 'email', 'role', 'country', 'created_at']
+    search_fields = ['consultancy_name', 'contact_name', 'email']
+    list_filter = ['role', 'country', 'created_at']
+    readonly_fields = [
+        'contact_name', 'consultancy_name', 'email', 'role',
+        'country', 'message', 'consented_at', 'created_at',
+    ]
+    ordering = ['-created_at']
+    list_per_page = 50
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

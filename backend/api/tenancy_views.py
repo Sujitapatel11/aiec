@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 from django.views.decorators.cache import never_cache
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
@@ -15,6 +15,13 @@ from .models import Consultancy, ConsultancyDomain, ConsultancyMembership, Consu
 from .tenancy import get_active_membership_for_user
 
 User = get_user_model()
+
+
+from rest_framework.throttling import AnonRateThrottle
+
+
+class ConsultancySignupThrottle(AnonRateThrottle):
+    scope = 'consultancy_signup'
 
 
 def _membership(request, roles=('owner', 'admin')):
@@ -211,3 +218,59 @@ def public_consultancy_website(request):
             'city': website.city, 'content': website.content,
         },
     })
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+@throttle_classes([ConsultancySignupThrottle])
+def request_consultancy_workspace(request):
+    """Create a disabled workspace request for manual platform-admin approval."""
+    from django.core.validators import validate_email
+
+    name = str(request.data.get('consultancy_name') or '').strip()
+    owner_name = str(request.data.get('owner_name') or '').strip()
+    email = str(request.data.get('email') or '').strip().lower()
+    username = str(request.data.get('username') or '').strip()
+    password = request.data.get('password') or ''
+    consent = request.data.get('consent') is True
+    if not all((name, owner_name, email, username, password)) or not consent:
+        return Response({'error': 'All fields and consent are required.'}, status=400)
+    if len(name) > 200 or len(owner_name) > 150 or len(username) > 150:
+        return Response({'error': 'One or more fields exceed the allowed length.'}, status=400)
+    try:
+        validate_email(email)
+        validate_password(password)
+    except ValidationError as exc:
+        return Response({'error': exc.messages}, status=400)
+    if User.objects.filter(email__iexact=email).exists() or User.objects.filter(username__iexact=username).exists():
+        return Response({'error': 'This email or username is already registered.'}, status=409)
+
+    base_slug = slugify(name)[:70].strip('-')
+    if not base_slug:
+        return Response({'error': 'Choose a valid consultancy name.'}, status=400)
+    slug = base_slug
+    suffix = 2
+    while Consultancy.objects.filter(slug=slug).exists():
+        slug = f'{base_slug[:76]}-{suffix}'
+        suffix += 1
+        if suffix > 1000:
+            return Response({'error': 'Unable to reserve a workspace name. Try again.'}, status=503)
+
+    try:
+        with transaction.atomic():
+            tenant = Consultancy.objects.create(name=name, slug=slug, is_active=False)
+            owner = User.objects.create_user(
+                username=username, email=email, password=password,
+                first_name=owner_name[:150], is_active=False,
+            )
+            ConsultancyMembership.objects.create(
+                consultancy=tenant, user=owner, role='owner', is_active=False,
+            )
+            ConsultancyWebsite.objects.create(consultancy=tenant, is_published=False)
+    except IntegrityError:
+        return Response({'error': 'This email, username or workspace is already registered.'}, status=409)
+
+    return Response({
+        'message': 'Workspace request received. It is disabled until a platform administrator reviews and activates it.',
+        'request_status': 'pending_review',
+    }, status=202)

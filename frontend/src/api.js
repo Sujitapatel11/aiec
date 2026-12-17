@@ -45,6 +45,7 @@ export const resetStudentPassword = (studentId, data) => api.post(`/auth/student
 export const resetStaffPassword   = (userId,    data) => api.post(`/auth/staff/${userId}/reset-password/`,    data)
 
 // Public
+export const requestConsultancyWorkspace = (data) => api.post('/public/consultancy-signup/', data)
 export const submitQuestionnaire = (data) => api.post('/questionnaire/', data)
 export const submitContact        = (data) => api.post('/contact/', data)
 export const profileRecommend     = (data) => api.post('/recommend/', data)

@@ -1156,3 +1156,22 @@ class StudentDataRetentionRequest(models.Model):
 
     def __str__(self):
         return f"Retention request {self.pk} for student {self.student_id} ({self.status})"
+
+
+class UrmiNexusEarlyAccessRequest(models.Model):
+    """Minimal platform-level early-access interest; never stores student records."""
+
+    contact_name = models.CharField(max_length=120)
+    consultancy_name = models.CharField(max_length=180)
+    email = models.EmailField(max_length=254, unique=True)
+    role = models.CharField(max_length=80)
+    country = models.CharField(max_length=80, blank=True)
+    message = models.CharField(max_length=1000, blank=True)
+    consented_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f"UrmiNexus early access: {self.consultancy_name}"
