@@ -163,6 +163,25 @@ def manage_consultancy_website(request):
     })
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def preview_consultancy_website(request):
+    """Return the active tenant's draft website to its authenticated owner/admin."""
+    membership = _membership(request)
+    if not membership:
+        return Response({'error': 'Active consultancy owner/admin membership required.'}, status=403)
+    website, _ = ConsultancyWebsite.objects.get_or_create(consultancy=membership.consultancy)
+    return Response({
+        'consultancy': {'name': membership.consultancy.name, 'slug': membership.consultancy.slug},
+        'website': {
+            'tagline': website.tagline, 'logo_url': website.logo_url,
+            'primary_color': website.primary_color, 'accent_color': website.accent_color,
+            'contact_email': website.contact_email, 'contact_phone': website.contact_phone,
+            'city': website.city, 'content': website.content,
+        },
+    })
+
+
 @never_cache
 @api_view(['GET'])
 @permission_classes([AllowAny])
@@ -224,7 +243,7 @@ def public_consultancy_website(request):
 @permission_classes([AllowAny])
 @throttle_classes([ConsultancySignupThrottle])
 def request_consultancy_workspace(request):
-    """Create a disabled workspace request for manual platform-admin approval."""
+    """Create an active trial workspace with a starter website draft."""
     from django.core.validators import validate_email
 
     name = str(request.data.get('consultancy_name') or '').strip()
@@ -258,19 +277,36 @@ def request_consultancy_workspace(request):
 
     try:
         with transaction.atomic():
-            tenant = Consultancy.objects.create(name=name, slug=slug, is_active=False)
+            tenant = Consultancy.objects.create(name=name, slug=slug, is_active=True)
             owner = User.objects.create_user(
                 username=username, email=email, password=password,
-                first_name=owner_name[:150], is_active=False,
+                first_name=owner_name[:150], is_active=True,
             )
             ConsultancyMembership.objects.create(
-                consultancy=tenant, user=owner, role='owner', is_active=False,
+                consultancy=tenant, user=owner, role='owner', is_active=True,
             )
-            ConsultancyWebsite.objects.create(consultancy=tenant, is_published=False)
+            ConsultancyWebsite.objects.create(
+                consultancy=tenant, is_published=False,
+                content={
+                    'template': 'education-consultancy',
+                    'hero_title': f'Your future starts with {name}',
+                    'hero_description': 'Personal guidance for your international education journey.',
+                    'highlight_title': 'Plan your next step with confidence',
+                    'highlight_description': 'Talk to our team about courses, universities and applications.',
+                    'sections': [
+                        {'id': 'services', 'title': 'Our Services', 'body': 'University selection, application guidance and student support.'},
+                        {'id': 'about', 'title': 'About Us', 'body': f'{name} is here to guide you through your education journey.'},
+                    ],
+                },
+            )
     except IntegrityError:
         return Response({'error': 'This email, username or workspace is already registered.'}, status=409)
 
     return Response({
-        'message': 'Workspace request received. It is disabled until a platform administrator reviews and activates it.',
-        'request_status': 'pending_review',
-    }, status=202)
+        'message': 'Your workspace is ready. Sign in to customise your website.',
+        'request_status': 'created',
+        'consultancy': {'id': tenant.pk, 'name': tenant.name, 'slug': tenant.slug},
+        'login_url': '/login',
+        'website_draft_created': True,
+        'email_verification_required': False,
+    }, status=201)
