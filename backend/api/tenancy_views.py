@@ -146,8 +146,8 @@ def manage_consultancy_website(request):
         unknown = set(request.data.keys()) - allowed
         if unknown:
             return Response({'error': 'Unsupported fields.', 'fields': sorted(unknown)}, status=400)
-        if request.data.get('is_published') and not membership.consultancy.domains.filter(is_verified=True).exists():
-            return Response({'error': 'Verify at least one custom domain before publishing.'}, status=409)
+        if request.data.get('is_published') and not membership.consultancy.domains.filter(is_verified=True, is_primary=True).exists():
+            return Response({'error': 'Set a verified primary custom domain before publishing.'}, status=409)
         for key, value in request.data.items():
             setattr(website, key, value)
         try:
@@ -160,6 +160,7 @@ def manage_consultancy_website(request):
         'primary_color': website.primary_color, 'accent_color': website.accent_color,
         'contact_email': website.contact_email, 'contact_phone': website.contact_phone,
         'city': website.city, 'content': website.content, 'is_published': website.is_published,
+        'consultancy': {'name': membership.consultancy.name, 'slug': membership.consultancy.slug},
     })
 
 
