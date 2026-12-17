@@ -136,3 +136,31 @@ Student/consultancy payments are distinct from UrmiNexus subscription payments. 
 ## 8. Current decision
 
 The plan prices and feature boundaries above are the product baseline. This document is an engineering specification only; it does not claim that billing, plan enforcement, the full page builder, or payment collection have been implemented. Proceed in small, reviewable pull requests with CI evidence. Do not merge the existing large UrmiNexus consolidation PR solely to make the feature appear complete.
+
+
+## 9. Implementation status — 2026-12-17
+
+The current feature branch now includes an initial owner-facing visual builder in `frontend/src/pages/WebsiteBuilder.jsx`:
+- Three selectable education-consultancy starter layouts.
+- Editable hero, highlight, section content, logo URL, contact details, location and brand colors.
+- Add/remove content sections.
+- Responsive desktop/mobile preview of current unsaved edits.
+- Save-draft action using the existing tenant website API.
+- Publish action guarded by a verified primary custom domain.
+- Owner dashboard entry and authenticated `/website-builder` route on both platform and tenant hosts.
+
+Backend additions on the branch:
+- Self-service workspace signup creates an active owner membership and an unpublished starter website draft.
+- Authenticated website settings response includes the consultancy identity.
+- Draft preview read endpoint is available.
+- Publishing requires a verified primary custom domain.
+
+### Not yet release-ready
+- The frontend preview deployment must finish and be manually exercised.
+- The backend branch has not been deployed to the existing Render service; the service currently tracks `main`.
+- No automated end-to-end test has yet proven signup → login → builder → save → publish on a real tenant.
+- A first-party UrmiNexus wildcard subdomain is not yet provisioned. Publishing currently requires a verified custom domain.
+- The editor is a structured section editor, not a freeform drag-and-drop page composer.
+- Subscription migration and entitlement tests still need execution in a backend runtime.
+
+Do not describe the website builder as production-complete until these checks pass.
