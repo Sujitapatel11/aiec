@@ -19,7 +19,6 @@ const ResetPassword = lazy(() => import('./pages/ResetPassword'))
 const TenantSettings = lazy(() => import('./pages/TenantSettings'))
 const UrmiNexusLanding = lazy(() => import('./pages/UrmiNexusLanding'))
 const ConsultancySignup = lazy(() => import('./pages/ConsultancySignup'))
-const ConsultancySignup = lazy(() => import('./pages/ConsultancySignup'))
 
 function AppChrome({ isTenantHost }) {
   const { pathname } = useLocation()
