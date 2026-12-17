@@ -20,6 +20,7 @@ urlpatterns = [
     path('tenancy/domains/<int:domain_id>/verify/', tenancy_views.verify_consultancy_domain),
     path('tenancy/domains/<int:domain_id>/primary/', tenancy_views.set_primary_consultancy_domain),
     path('tenancy/website/', tenancy_views.manage_consultancy_website),
+    path('tenancy/website/preview/', tenancy_views.preview_consultancy_website),
     path('public/consultancy-website/', tenancy_views.public_consultancy_website),
     path('public/urminexus/early-access/', views.submit_urminexus_early_access),
     path('students/<int:student_id>/retention-requests/', views.create_student_retention_request),
