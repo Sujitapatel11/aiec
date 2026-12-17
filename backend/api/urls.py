@@ -13,6 +13,7 @@ router.register('appointments', views.AppointmentViewSet)
 
 urlpatterns = [
     path('platform/consultancies/', tenancy_views.provision_consultancy),
+    path('public/consultancy-signup/', tenancy_views.request_consultancy_workspace),
     path('tenancy/domains/', tenancy_views.manage_consultancy_domains),
     path('tenancy/domains/<int:domain_id>/verify/', tenancy_views.verify_consultancy_domain),
     path('tenancy/domains/<int:domain_id>/primary/', tenancy_views.set_primary_consultancy_domain),
