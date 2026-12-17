@@ -1654,7 +1654,7 @@ def manage_users(request):
         seat_limit = max(1, int(seat_limit))
     except (TypeError, ValueError):
         seat_limit = 1
-    active_staff_count = ConsultancyMembership.objects.filter(consultancy_id=membership.consultancy_id, is_active=True, user__is_active=True).count()
+    active_staff_count = ConsultancyMembership.objects.filter(consultancy_id=membership.consultancy_id, role__in=('admin', 'staff'), is_active=True, user__is_active=True).count()
     if active_staff_count >= seat_limit:
         return Response({'error': f'Your current plan allows up to {seat_limit} staff/admin accounts. Upgrade your plan to add more.', 'code': 'plan_limit_reached', 'limit': seat_limit}, status=403)
     if not username or not password:
