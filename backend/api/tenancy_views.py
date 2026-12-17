@@ -225,10 +225,7 @@ def public_consultancy_website(request):
 @throttle_classes([ConsultancySignupThrottle])
 def request_consultancy_workspace(request):
     """Create a disabled workspace request for manual platform-admin approval."""
-    from rest_framework.throttling import AnonRateThrottle
     from django.core.validators import validate_email
-    from django.utils.text import slugify
-    from django.core.cache import cache
 
     name = str(request.data.get('consultancy_name') or '').strip()
     owner_name = str(request.data.get('owner_name') or '').strip()
