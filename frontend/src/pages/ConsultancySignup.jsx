@@ -25,7 +25,15 @@ export default function ConsultancySignup() {
       setFeedback({ type: 'success', message: response.data.message || 'Your workspace is ready. Sign in to start building your website.' })
       setForm(initial)
     } catch (error) {
-      setFeedback({ type: 'error', message: error.response?.data?.error || 'Unable to submit the request. Please try again later.' })
+      const status = error.response?.status
+      const serverMessage = error.response?.data?.error
+      const detail = Array.isArray(serverMessage) ? serverMessage.join(' ') : typeof serverMessage === 'string' ? serverMessage : ''
+      const message = status
+        ? (detail || ('Workspace creation failed (HTTP ' + status + '). Check the details and try again.'))
+        : error.request
+          ? 'The UrmiNexus API could not be reached. Check your connection; if this continues, the backend deployment or browser CORS configuration needs attention.'
+          : error.message || 'The request could not be prepared. Please refresh and try again.'
+      setFeedback({ type: 'error', message })
     } finally { setBusy(false) }
   }
   const field = (label, name, type='text', autoComplete='off') => <label className="block text-sm font-semibold text-slate-700">{label}<input required type={type} name={name} value={form[name]} onChange={update} autoComplete={autoComplete} maxLength={name==='consultancy_name'?200:150} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"/></label>
