@@ -2436,6 +2436,8 @@ def student_portal_me(request):
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student profile not found for current user.'}, status=status.HTTP_404_NOT_FOUND)
 
+    if not has_entitlement(profile.consultancy, 'crm.student_portal'):
+        return Response({'error': 'The student portal is not included in this consultancy plan.', 'code': 'plan_upgrade_required', 'feature': 'crm.student_portal'}, status=403)
     serializer = StudentPortalProfileSerializer(profile)
     return Response(serializer.data)
 
@@ -3306,6 +3308,9 @@ def manage_student_applications(request, student_id):
         student = student_qs.get(pk=student_id)
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if not has_entitlement(student.consultancy, 'crm.applications'):
+        return Response({'error': 'Student applications are not included in this consultancy plan.', 'code': 'plan_upgrade_required', 'feature': 'crm.applications'}, status=403)
 
     is_staff_or_admin = _staff_or_admin(request)
     is_own_student = hasattr(request.user, 'student_profile') and request.user.student_profile.id == student.id
