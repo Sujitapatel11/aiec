@@ -19,6 +19,7 @@ const ResetPassword = lazy(() => import('./pages/ResetPassword'))
 const TenantSettings = lazy(() => import('./pages/TenantSettings'))
 const UrmiNexusLanding = lazy(() => import('./pages/UrmiNexusLanding'))
 const ConsultancySignup = lazy(() => import('./pages/ConsultancySignup'))
+const ConsultancySignup = lazy(() => import('./pages/ConsultancySignup'))
 
 function AppChrome({ isTenantHost }) {
   const { pathname } = useLocation()
@@ -34,7 +35,7 @@ function PageLoader() {
 export default function App() {
   const hostname = window.location.hostname.toLowerCase().replace(/\.$/, '')
   const configuredPlatformHosts = (import.meta.env.VITE_PLATFORM_HOSTS || 'localhost,127.0.0.1,aiec-three.vercel.app').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
-  const isPlatformHost = configuredPlatformHosts.includes(hostname) || hostname.endsWith('.vercel.app') || hostname.endsWith('.onrender.com')
+  const isPlatformHost = configuredPlatformHosts.includes(hostname)
   const isTenantHost = !isPlatformHost
 
   useEffect(() => {
@@ -52,6 +53,7 @@ export default function App() {
             {isTenantHost ? <>
               <Route path="/" element={<TenantWebsite />} />
               <Route path="/urminexus" element={<Navigate to="/" replace />} />
+              <Route path="/signup" element={<ConsultancySignup />} />
               <Route path="/login" element={<Login />} />
               <Route path="/reset-password/:uidb64/:token" element={<ResetPassword />} />
               <Route path="/dashboard" element={<PrivateRoute allowedRoles={['admin', 'staff']}><Dashboard /></PrivateRoute>} />
