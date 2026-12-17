@@ -1198,7 +1198,7 @@ class PlanEntitlement(models.Model):
     """Feature flag or quota value attached to a plan."""
     plan = models.ForeignKey(Plan, on_delete=models.CASCADE, related_name='entitlements')
     key = models.SlugField(max_length=80)
-    value = models.JSONField(default=False)
+    value = models.JSONField(default=bool)
 
     class Meta:
         ordering = ['key']
