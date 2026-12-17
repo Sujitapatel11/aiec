@@ -1,12 +1,11 @@
 import React, { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { ArrowLeft, Network, ShieldCheck, CheckCircle2 } from 'lucide-react'
 import { requestConsultancyWorkspace } from '../api'
 
 const initial = { consultancy_name: '', owner_name: '', email: '', username: '', password: '', consent: false }
 
 export default function ConsultancySignup() {
-  const navigate = useNavigate()
   const [form, setForm] = useState(initial)
   const [created, setCreated] = useState(null)
   const [busy, setBusy] = useState(false)
