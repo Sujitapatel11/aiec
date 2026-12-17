@@ -166,6 +166,7 @@ REST_FRAMEWORK = {
         'login': os.getenv('LOGIN_THROTTLE_RATE', '5/min'),
         'password_reset_request': os.getenv('PASSWORD_RESET_THROTTLE_RATE', '3/hour'),
         'password_reset_confirm': os.getenv('PASSWORD_RESET_CONFIRM_THROTTLE_RATE', '5/hour'),
+        'consultancy_signup': os.getenv('CONSULTANCY_SIGNUP_THROTTLE_RATE', '5/hour'),
     },
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'api.authentication.ExpiringTokenAuthentication',
