@@ -49,3 +49,30 @@ class SubscriptionEntitlementTests(TestCase):
         response = client.get('/api/subscription/current/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['plan']['key'], 'starter')
+
+    def test_free_plan_blocks_lead_api(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        response = client.get('/api/leads/')
+        self.assertEqual(response.status_code, 403)
+        self.assertIn('plan_upgrade_required', str(response.data))
+
+    def test_starter_plan_allows_lead_api(self):
+        Subscription.objects.create(consultancy=self.tenant, plan=self.starter, status='active')
+        client = APIClient()
+        client.force_authenticate(self.user)
+        response = client.get('/api/leads/')
+        self.assertNotEqual(response.status_code, 403)
+
+    def test_staff_seat_limit_blocks_creation(self):
+        # One owner plus one staff account fills the Free plan's single staff seat.
+        staff_user = User.objects.create_user(username='existing-staff', password='test-password')
+        ConsultancyMembership.objects.create(consultancy=self.tenant, user=staff_user, role='staff')
+        client = APIClient()
+        client.force_authenticate(self.user)
+        response = client.post('/api/auth/users/', {
+            'username': 'new-staff', 'password': 'StrongerPass123',
+            'first_name': 'New', 'last_name': 'Staff', 'role': 'staff',
+        }, format='json')
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.data['code'], 'plan_limit_reached')
