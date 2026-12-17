@@ -1208,6 +1208,7 @@ class PlanEntitlement(models.Model):
 class Subscription(models.Model):
     STATUS_CHOICES = [
         ('trialing', 'Trialing'), ('active', 'Active'), ('past_due', 'Past due'),
+        ('pending_payment', 'Pending payment'),
         ('canceled', 'Canceled'), ('expired', 'Expired'), ('grandfathered', 'Grandfathered'),
     ]
     consultancy = models.ForeignKey(Consultancy, on_delete=models.PROTECT, related_name='subscriptions')
