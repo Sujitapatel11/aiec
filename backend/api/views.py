@@ -1012,6 +1012,9 @@ class FollowUpViewSet(viewsets.ModelViewSet):
         membership = _active_tenant_membership(request)
         if not membership or membership.role not in ('owner', 'admin', 'staff'):
             self.permission_denied(request, message='Active consultancy membership required.')
+        denial = _plan_feature_denial(membership, 'crm.followups.basic', 'Follow-up management')
+        if denial:
+            self.permission_denied(request, message=denial.data['error'], code='plan_upgrade_required')
 
     def get_queryset(self):
         qs = _scope_related_records(
@@ -1108,6 +1111,9 @@ class TaskViewSet(viewsets.ModelViewSet):
         membership = _active_tenant_membership(request)
         if not membership or membership.role not in ('owner', 'admin', 'staff'):
             self.permission_denied(request, message='Active consultancy membership required.')
+        denial = _plan_feature_denial(membership, 'crm.followups.advanced', 'Advanced task management')
+        if denial:
+            self.permission_denied(request, message=denial.data['error'], code='plan_upgrade_required')
 
     def get_queryset(self):
         qs = _scope_related_records(
@@ -1190,6 +1196,9 @@ class AppointmentViewSet(viewsets.ModelViewSet):
         membership = _active_tenant_membership(request)
         if not membership or membership.role not in ('owner', 'admin', 'staff'):
             self.permission_denied(request, message='Active consultancy membership required.')
+        denial = _plan_feature_denial(membership, 'crm.followups.advanced', 'Appointment management')
+        if denial:
+            self.permission_denied(request, message=denial.data['error'], code='plan_upgrade_required')
 
     def get_queryset(self):
         qs = _scope_related_records(
@@ -1645,7 +1654,7 @@ def manage_users(request):
         seat_limit = max(1, int(seat_limit))
     except (TypeError, ValueError):
         seat_limit = 1
-    active_staff_count = ConsultancyMembership.objects.filter(consultancy_id=membership.consultancy_id, role__in=('admin', 'staff'), is_active=True, user__is_active=True).count()
+    active_staff_count = ConsultancyMembership.objects.filter(consultancy_id=membership.consultancy_id, is_active=True, user__is_active=True).count()
     if active_staff_count >= seat_limit:
         return Response({'error': f'Your current plan allows up to {seat_limit} staff/admin accounts. Upgrade your plan to add more.', 'code': 'plan_limit_reached', 'limit': seat_limit}, status=403)
     if not username or not password:
@@ -2055,6 +2064,9 @@ def manage_student_detail(request, pk):
         return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     consultancy = membership.consultancy
+    denial = _plan_feature_denial(membership, 'crm.students', 'Student management')
+    if denial:
+        return denial
     students = StudentProfile.objects.filter(consultancy=consultancy)
     if membership.role == 'staff':
         students = students.filter(Q(enrolled_by=request.user) | Q(lead__assigned_to=request.user))
