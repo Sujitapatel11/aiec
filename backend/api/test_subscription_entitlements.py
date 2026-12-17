@@ -10,12 +10,9 @@ from api.subscriptions import get_effective_plan, has_entitlement, get_entitleme
 class SubscriptionEntitlementTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.free = Plan.objects.create(key='free', name='Free', currency='NPR', monthly_price=0)
-        PlanEntitlement.objects.create(plan=cls.free, key='crm.leads', value=False)
-        PlanEntitlement.objects.create(plan=cls.free, key='staff.seats', value=1)
-        cls.starter = Plan.objects.create(key='starter', name='Starter', currency='NPR', monthly_price=500)
-        PlanEntitlement.objects.create(plan=cls.starter, key='crm.leads', value=True)
-        PlanEntitlement.objects.create(plan=cls.starter, key='staff.seats', value=3)
+        # Migration 0025 seeds the canonical catalogue before test setup.
+        cls.free = Plan.objects.get(key='free')
+        cls.starter = Plan.objects.get(key='starter')
         cls.tenant = Consultancy.objects.create(name='Test Consultancy', slug='test-consultancy')
         cls.user = User.objects.create_user(username='owner', password='test-password')
         ConsultancyMembership.objects.create(consultancy=cls.tenant, user=cls.user, role='owner')
