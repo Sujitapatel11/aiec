@@ -34,7 +34,8 @@ function PageLoader() {
 export default function App() {
   const hostname = window.location.hostname.toLowerCase().replace(/\.$/, '')
   const configuredPlatformHosts = (import.meta.env.VITE_PLATFORM_HOSTS || 'localhost,127.0.0.1,aiec-three.vercel.app').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
-  const isPlatformHost = configuredPlatformHosts.includes(hostname)
+  const isUrmiNexusVercelHost = hostname.startsWith('urminexus-platform-') && hostname.endsWith('-sujitapatel787-6509s-projects.vercel.app')
+  const isPlatformHost = configuredPlatformHosts.includes(hostname) || isUrmiNexusVercelHost
   const isTenantHost = !isPlatformHost
 
   useEffect(() => {
