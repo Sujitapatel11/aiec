@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 
-const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api').replace(/\/$/, '')
+const API_BASE = (import.meta.env.VITE_API_URL || 'https://aiec-1.onrender.com/api').replace(/\/$/, '')
 
 function TenantWebsite() {
   const [state, setState] = useState({ loading: true, site: null, error: false })
