@@ -207,6 +207,28 @@ class ApplicationOfferAdmin(admin.ModelAdmin):
 
 @admin.register(Consultancy)
 class ConsultancyAdmin(admin.ModelAdmin):
+    actions = ['approve_workspace_requests']
+
+    @admin.action(description='Approve selected pending workspaces and activate owner accounts')
+    def approve_workspace_requests(self, request, queryset):
+        from django.db import transaction
+        approved = 0
+        for consultancy in queryset.filter(is_active=False):
+            with transaction.atomic():
+                consultancy.is_active = True
+                consultancy.save(update_fields=['is_active', 'updated_at'])
+                owners = ConsultancyMembership.objects.select_related('user').filter(
+                    consultancy=consultancy, role='owner'
+                )
+                for membership in owners:
+                    membership.is_active = True
+                    membership.save(update_fields=['is_active'])
+                    if not membership.user.is_active:
+                        membership.user.is_active = True
+                        membership.user.save(update_fields=['is_active'])
+                approved += 1
+        self.message_user(request, f'{approved} workspace(s) approved. Verify a custom domain before publishing the website.')
+
     list_display = ['name', 'slug', 'is_active', 'created_at']
     list_filter = ['is_active']
     search_fields = ['name', 'slug']
