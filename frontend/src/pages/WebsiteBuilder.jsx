@@ -83,7 +83,7 @@ function WebsitePreview({ website, consultancyName, compact = false }) {
 export default function WebsiteBuilder() {
   const [website, setWebsite] = useState(EMPTY)
   const [domains, setDomains] = useState([])
-  const [consultancyName, setConsultancyName] = useState(localStorage.getItem('aiec_user') || 'Your Consultancy')
+  const [consultancyName, setConsultancyName] = useState('Your Consultancy')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -97,6 +97,7 @@ export default function WebsiteBuilder() {
       .then(([siteResponse, domainResponse]) => {
         if (!alive) return
         const data = siteResponse.data || {}
+        setConsultancyName(data.consultancy?.name || 'Your Consultancy')
         setWebsite({ ...EMPTY, ...data, content: { ...EMPTY.content, ...(data.content || {}), sections: Array.isArray(data.content?.sections) ? data.content.sections : EMPTY.content.sections } })
         setDomains(domainResponse.data || [])
       })
@@ -123,8 +124,8 @@ export default function WebsiteBuilder() {
   const save = async (publish = false) => {
     setSaving(true); setError(''); setNotice('')
     try {
-      if (publish && !verifiedDomain) {
-        setError('Publishing requires a verified custom domain. Add and verify one in Domain settings first. Your draft can still be saved and previewed now.')
+      if (publish && !primaryDomain) {
+        setError('Publishing requires a verified primary custom domain. Add, verify and set one as primary in Domain settings first. Your draft can still be saved and previewed now.')
         return
       }
       const payload = { ...website, is_published: publish ? true : Boolean(website.is_published) }
@@ -217,7 +218,7 @@ export default function WebsiteBuilder() {
               {verifiedDomain ? <CheckCircle2 size={19} className="mt-0.5 text-emerald-600"/> : <AlertCircle size={19} className="mt-0.5 text-amber-600"/>}
               <div><h3 className="text-sm font-extrabold">Publishing status</h3>
                 <p className="mt-1 text-xs leading-5 text-slate-600">{primaryDomain ? `Primary domain: ${primaryDomain.domain}` : verifiedDomain ? `Verified domain found: ${verifiedDomain.domain}. Set it as primary in Domain settings before launch.` : 'You can build, edit, save and preview without a domain. To publish, add and verify your own domain.'}</p>
-                {!verifiedDomain && <Link to="/tenant-settings" className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-indigo-700">Configure domain <ExternalLink size={12}/></Link>}
+                {!primaryDomain && <Link to="/tenant-settings" className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-indigo-700">Configure domain <ExternalLink size={12}/></Link>}
               </div>
             </div>
           </div>
