@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 from django.views.decorators.cache import never_cache
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
@@ -15,6 +15,13 @@ from .models import Consultancy, ConsultancyDomain, ConsultancyMembership, Consu
 from .tenancy import get_active_membership_for_user
 
 User = get_user_model()
+
+
+from rest_framework.throttling import AnonRateThrottle
+
+
+class ConsultancySignupThrottle(AnonRateThrottle):
+    scope = 'consultancy_signup'
 
 
 def _membership(request, roles=('owner', 'admin')):
@@ -215,6 +222,7 @@ def public_consultancy_website(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@throttle_classes([ConsultancySignupThrottle])
 def request_consultancy_workspace(request):
     """Create a disabled workspace request for manual platform-admin approval."""
     from rest_framework.throttling import AnonRateThrottle
