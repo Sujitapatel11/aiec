@@ -65,9 +65,7 @@ class SubscriptionEntitlementTests(TestCase):
         self.assertNotEqual(response.status_code, 403)
 
     def test_staff_seat_limit_blocks_creation(self):
-        # One owner plus one staff account fills the Free plan's single staff seat.
-        staff_user = User.objects.create_user(username='existing-staff', password='test-password')
-        ConsultancyMembership.objects.create(consultancy=self.tenant, user=staff_user, role='staff')
+        # The owner's account consumes the Free plan's only total seat.
         client = APIClient()
         client.force_authenticate(self.user)
         response = client.post('/api/auth/users/', {
