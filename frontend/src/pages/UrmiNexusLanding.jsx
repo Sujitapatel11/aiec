@@ -149,7 +149,7 @@ export default function UrmiNexusLanding() {
         <Brand/>
         <nav aria-label="Main navigation" className="hidden items-center gap-8 text-sm font-medium text-slate-600 md:flex">{nav.map(([label,href])=><a key={href} href={href} className="transition hover:text-blue-700">{label}</a>)}</nav>
         <div className="flex items-center gap-2">
-          <Link to="/login" className="hidden rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 sm:inline-flex">Workspace login</Link>
+          <Link to="/signup" className="rounded-full bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">Create workspace</Link><Link to="/login" className="hidden rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 sm:inline-flex">Workspace login</Link>
           <a href="#early-access" className="hidden items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 sm:inline-flex">Request early access <ArrowUpRight size={15}/></a>
           <button type="button" aria-label={menuOpen?'Close navigation':'Open navigation'} aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)} className="grid h-10 w-10 place-items-center rounded-lg border border-slate-200 text-slate-700 md:hidden">{menuOpen?<X size={19}/>:<Menu size={19}/>}</button>
         </div>
