@@ -48,6 +48,7 @@ from .serializers import (
     ApplicationDocumentRequirementSerializer
 )
 from . import cloudinary_service
+from .subscriptions import has_entitlement, get_entitlement_value
 from .tenancy import (
     get_active_consultancy_for_user,
     get_active_membership_for_user,
@@ -70,6 +71,13 @@ WEAK_PASSWORDS_BLACKLIST = {
     '1234', '12345', '123456', '12345678', '123456789', 'password', 'password123',
     'admin123', 'qwerty123', 'letmein123', 'welcome123', 'staff123', 'admin'
 }
+
+def _plan_feature_denial(membership, feature, label):
+    """Return a consistent response when the active tenant plan lacks a feature."""
+    if membership and has_entitlement(membership.consultancy, feature):
+        return None
+    return Response({'error': f'{label} is not included in your current plan.', 'code': 'plan_upgrade_required', 'feature': feature}, status=status.HTTP_403_FORBIDDEN)
+
 
 def validate_password_strength(password):
     """Validates server-side password strength rules for staff account creation."""
@@ -612,6 +620,9 @@ class LeadViewSet(viewsets.ModelViewSet):
             self.permission_denied(
                 request, message='Active consultancy membership required.'
             )
+        denial = _plan_feature_denial(membership, 'crm.leads', 'Lead management')
+        if denial:
+            self.permission_denied(request, message=denial.data['error'], code='plan_upgrade_required')
 
     def get_serializer_class(self):
         if self.action == 'retrieve':
@@ -1629,6 +1640,14 @@ def manage_users(request):
         return Response({'error': 'Role must be staff or admin.'}, status=400)
     if role == 'admin' and membership.role != 'owner':
         return Response({'error': 'Only the consultancy owner can assign admin role.'}, status=403)
+    seat_limit = get_entitlement_value(membership.consultancy, 'staff.seats', 1)
+    try:
+        seat_limit = max(1, int(seat_limit))
+    except (TypeError, ValueError):
+        seat_limit = 1
+    active_staff_count = ConsultancyMembership.objects.filter(consultancy_id=membership.consultancy_id, role__in=('admin', 'staff'), is_active=True, user__is_active=True).count()
+    if active_staff_count >= seat_limit:
+        return Response({'error': f'Your current plan allows up to {seat_limit} staff/admin accounts. Upgrade your plan to add more.', 'code': 'plan_limit_reached', 'limit': seat_limit}, status=403)
     if not username or not password:
         return Response({'error': 'Username and password are required.'}, status=400)
     if User.objects.filter(username=username).exists():
@@ -1790,6 +1809,9 @@ def enroll_student(request):
     consultancy = membership.consultancy
     if not consultancy:
         return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    denial = _plan_feature_denial(membership, 'crm.students', 'Student management')
+    if denial:
+        return denial
 
     serializer = StudentEnrollmentSerializer(data=request.data)
     if not serializer.is_valid():
@@ -1837,6 +1859,9 @@ def manage_students(request):
     consultancy = membership.consultancy
     if not consultancy:
         return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    denial = _plan_feature_denial(membership, 'crm.students', 'Student management')
+    if denial:
+        return denial
 
     qs = StudentProfile.objects.filter(consultancy=consultancy)
     if membership.role == 'staff':
