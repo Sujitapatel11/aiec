@@ -56,11 +56,15 @@ class SignupPlanSelectionTests(TestCase):
         self.assertEqual(get_effective_plan(tenant).key, 'free')
 
     def test_unknown_plan_is_rejected_without_creating_workspace(self):
+        existing_tenant_ids = set(Consultancy.objects.values_list('id', flat=True))
         response = self.client.post(
             '/api/public/consultancy-signup/',
             {**self.payload, 'plan_key': 'enterprise'},
             format='json',
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(Consultancy.objects.count(), 0)
+        self.assertEqual(
+            set(Consultancy.objects.values_list('id', flat=True)),
+            existing_tenant_ids,
+        )
         self.assertFalse(User.objects.filter(username='plan-owner').exists())
