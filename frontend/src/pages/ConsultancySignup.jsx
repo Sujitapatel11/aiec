@@ -1,11 +1,19 @@
 import React, { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Network, ShieldCheck, CheckCircle2 } from 'lucide-react'
 import { requestConsultancyWorkspace } from '../api'
 
 const initial = { consultancy_name: '', owner_name: '', email: '', username: '', password: '', consent: false }
 
 export default function ConsultancySignup() {
+  const [searchParams] = useSearchParams()
+  const requestedPlan = (searchParams.get('plan') || 'free').toLowerCase()
+  const selectedPlan = ({
+    free: { name: 'Free', price: 'NPR 0 / month', summary: 'One basic consultancy website.' },
+    starter: { name: 'Starter', price: 'NPR 500 / month', summary: 'Lead pipeline and follow-ups for up to 3 users.' },
+    growth: { name: 'Growth', price: 'NPR 750 / month', summary: 'Student records and applications for up to 10 users.' },
+    pro: { name: 'Pro', price: 'NPR 1,100 / month', summary: 'Advanced team controls and analytics for up to 25 users.' },
+  })[requestedPlan] || { name: 'Free', price: 'NPR 0 / month', summary: 'One basic consultancy website.' }
   const [form, setForm] = useState(initial)
   const [created, setCreated] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -42,6 +50,13 @@ export default function ConsultancySignup() {
       <div className="mb-6 flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 text-white"><Network size={22}/></span><div><p className="font-bold text-slate-950">UrmiNexus</p><p className="text-xs text-slate-500">Website builder workspace</p></div></div>
       <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Create your consultancy website</h1>
       <p className="mt-2 text-sm leading-6 text-slate-600">Create your workspace, start with an education consultancy website draft, then customise your content and branding.</p>
+      <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50 p-4" aria-live="polite">
+        <p className="text-xs font-bold uppercase tracking-wide text-blue-700">Selected plan</p>
+        <div className="mt-1 flex items-baseline justify-between gap-3"><strong className="text-lg text-slate-950">{selectedPlan.name}</strong><span className="text-sm font-bold text-blue-800">{selectedPlan.price}</span></div>
+        <p className="mt-1 text-xs leading-5 text-slate-600">{selectedPlan.summary}</p>
+        <p className="mt-2 text-xs leading-5 text-slate-500">Plan selection is saved as your signup preference only. Subscription billing and plan activation are not enabled yet.</p>
+        <Link to="/urminexus#pricing" className="mt-2 inline-block text-xs font-semibold text-blue-700 hover:underline">Change plan</Link>
+      </div>
       <form onSubmit={submit} className="mt-7 space-y-4">
         {field('Consultancy name','consultancy_name','text','organization')}
         {field('Owner / administrator name','owner_name','text','name')}
