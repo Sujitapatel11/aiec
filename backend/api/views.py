@@ -48,6 +48,7 @@ from .serializers import (
     ApplicationDocumentRequirementSerializer
 )
 from . import cloudinary_service
+from .subscriptions import has_entitlement, get_entitlement_value
 from .tenancy import (
     get_active_consultancy_for_user,
     get_active_membership_for_user,
@@ -70,6 +71,13 @@ WEAK_PASSWORDS_BLACKLIST = {
     '1234', '12345', '123456', '12345678', '123456789', 'password', 'password123',
     'admin123', 'qwerty123', 'letmein123', 'welcome123', 'staff123', 'admin'
 }
+
+def _plan_feature_denial(membership, feature, label):
+    """Return a consistent response when the active tenant plan lacks a feature."""
+    if membership and has_entitlement(membership.consultancy, feature):
+        return None
+    return Response({'error': f'{label} is not included in your current plan.', 'code': 'plan_upgrade_required', 'feature': feature}, status=status.HTTP_403_FORBIDDEN)
+
 
 def validate_password_strength(password):
     """Validates server-side password strength rules for staff account creation."""
@@ -612,6 +620,9 @@ class LeadViewSet(viewsets.ModelViewSet):
             self.permission_denied(
                 request, message='Active consultancy membership required.'
             )
+        denial = _plan_feature_denial(membership, 'crm.leads', 'Lead management')
+        if denial:
+            self.permission_denied(request, message=denial.data['error'], code='plan_upgrade_required')
 
     def get_serializer_class(self):
         if self.action == 'retrieve':
@@ -1001,6 +1012,9 @@ class FollowUpViewSet(viewsets.ModelViewSet):
         membership = _active_tenant_membership(request)
         if not membership or membership.role not in ('owner', 'admin', 'staff'):
             self.permission_denied(request, message='Active consultancy membership required.')
+        denial = _plan_feature_denial(membership, 'crm.followups.basic', 'Follow-up management')
+        if denial:
+            self.permission_denied(request, message=denial.data['error'], code='plan_upgrade_required')
 
     def get_queryset(self):
         qs = _scope_related_records(
@@ -1097,6 +1111,9 @@ class TaskViewSet(viewsets.ModelViewSet):
         membership = _active_tenant_membership(request)
         if not membership or membership.role not in ('owner', 'admin', 'staff'):
             self.permission_denied(request, message='Active consultancy membership required.')
+        denial = _plan_feature_denial(membership, 'crm.followups.advanced', 'Advanced task management')
+        if denial:
+            self.permission_denied(request, message=denial.data['error'], code='plan_upgrade_required')
 
     def get_queryset(self):
         qs = _scope_related_records(
@@ -1179,6 +1196,9 @@ class AppointmentViewSet(viewsets.ModelViewSet):
         membership = _active_tenant_membership(request)
         if not membership or membership.role not in ('owner', 'admin', 'staff'):
             self.permission_denied(request, message='Active consultancy membership required.')
+        denial = _plan_feature_denial(membership, 'crm.followups.advanced', 'Appointment management')
+        if denial:
+            self.permission_denied(request, message=denial.data['error'], code='plan_upgrade_required')
 
     def get_queryset(self):
         qs = _scope_related_records(
@@ -1629,6 +1649,14 @@ def manage_users(request):
         return Response({'error': 'Role must be staff or admin.'}, status=400)
     if role == 'admin' and membership.role != 'owner':
         return Response({'error': 'Only the consultancy owner can assign admin role.'}, status=403)
+    seat_limit = get_entitlement_value(membership.consultancy, 'staff.seats', 1)
+    try:
+        seat_limit = max(1, int(seat_limit))
+    except (TypeError, ValueError):
+        seat_limit = 1
+    active_staff_count = ConsultancyMembership.objects.filter(consultancy_id=membership.consultancy_id, is_active=True, user__is_active=True).count()
+    if active_staff_count >= seat_limit:
+        return Response({'error': f'Your current plan allows up to {seat_limit} staff/admin accounts. Upgrade your plan to add more.', 'code': 'plan_limit_reached', 'limit': seat_limit}, status=403)
     if not username or not password:
         return Response({'error': 'Username and password are required.'}, status=400)
     if User.objects.filter(username=username).exists():
@@ -1790,6 +1818,9 @@ def enroll_student(request):
     consultancy = membership.consultancy
     if not consultancy:
         return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    denial = _plan_feature_denial(membership, 'crm.students', 'Student management')
+    if denial:
+        return denial
 
     serializer = StudentEnrollmentSerializer(data=request.data)
     if not serializer.is_valid():
@@ -1837,6 +1868,9 @@ def manage_students(request):
     consultancy = membership.consultancy
     if not consultancy:
         return Response({'error': 'An active consultancy membership is required.'}, status=status.HTTP_403_FORBIDDEN)
+    denial = _plan_feature_denial(membership, 'crm.students', 'Student management')
+    if denial:
+        return denial
 
     qs = StudentProfile.objects.filter(consultancy=consultancy)
     if membership.role == 'staff':
@@ -2030,6 +2064,9 @@ def manage_student_detail(request, pk):
         return Response({'error': 'Active consultancy membership required.'}, status=403)
 
     consultancy = membership.consultancy
+    denial = _plan_feature_denial(membership, 'crm.students', 'Student management')
+    if denial:
+        return denial
     students = StudentProfile.objects.filter(consultancy=consultancy)
     if membership.role == 'staff':
         students = students.filter(Q(enrolled_by=request.user) | Q(lead__assigned_to=request.user))
@@ -2399,6 +2436,8 @@ def student_portal_me(request):
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student profile not found for current user.'}, status=status.HTTP_404_NOT_FOUND)
 
+    if not has_entitlement(profile.consultancy, 'crm.student_portal'):
+        return Response({'error': 'The student portal is not included in this consultancy plan.', 'code': 'plan_upgrade_required', 'feature': 'crm.student_portal'}, status=403)
     serializer = StudentPortalProfileSerializer(profile)
     return Response(serializer.data)
 
@@ -3269,6 +3308,9 @@ def manage_student_applications(request, student_id):
         student = student_qs.get(pk=student_id)
     except StudentProfile.DoesNotExist:
         return Response({'error': 'Student profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if not has_entitlement(student.consultancy, 'crm.applications'):
+        return Response({'error': 'Student applications are not included in this consultancy plan.', 'code': 'plan_upgrade_required', 'feature': 'crm.applications'}, status=403)
 
     is_staff_or_admin = _staff_or_admin(request)
     is_own_student = hasattr(request.user, 'student_profile') and request.user.student_profile.id == student.id

@@ -5,7 +5,7 @@ from .models import (
     CountryWorkflow, CountryWorkflowStep, ApplicationWorkflowProgress,
     CountryDocumentTemplate, CountryDocumentRequirement,
     Consultancy, ConsultancyMembership, ConsultancyDomain, ConsultancyWebsite,
-    UrmiNexusEarlyAccessRequest,
+    UrmiNexusEarlyAccessRequest, Plan, PlanEntitlement, Subscription, SubscriptionEvent,
 )
 
 
@@ -271,6 +271,44 @@ class UrmiNexusEarlyAccessRequestAdmin(admin.ModelAdmin):
     ]
     ordering = ['-created_at']
     list_per_page = 50
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(Plan)
+class PlanAdmin(admin.ModelAdmin):
+    list_display = ['key', 'name', 'currency', 'monthly_price', 'version', 'is_active']
+    list_filter = ['is_active', 'currency']
+    search_fields = ['key', 'name']
+
+
+@admin.register(PlanEntitlement)
+class PlanEntitlementAdmin(admin.ModelAdmin):
+    list_display = ['plan', 'key', 'value']
+    list_filter = ['plan']
+    search_fields = ['key', 'plan__name']
+
+
+@admin.register(Subscription)
+class SubscriptionAdmin(admin.ModelAdmin):
+    list_display = ['consultancy', 'plan', 'status', 'current_period_end', 'created_at']
+    list_filter = ['status', 'plan']
+    search_fields = ['consultancy__name', 'consultancy__slug', 'provider_subscription_id']
+    readonly_fields = ['created_at', 'updated_at']
+
+
+@admin.register(SubscriptionEvent)
+class SubscriptionEventAdmin(admin.ModelAdmin):
+    list_display = ['subscription', 'event_type', 'source', 'created_at']
+    list_filter = ['event_type', 'source']
+    readonly_fields = ['subscription', 'event_type', 'source', 'idempotency_key', 'metadata', 'created_at']
 
     def has_add_permission(self, request):
         return False

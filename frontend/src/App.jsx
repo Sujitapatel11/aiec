@@ -19,6 +19,7 @@ const ResetPassword = lazy(() => import('./pages/ResetPassword'))
 const TenantSettings = lazy(() => import('./pages/TenantSettings'))
 const UrmiNexusLanding = lazy(() => import('./pages/UrmiNexusLanding'))
 const ConsultancySignup = lazy(() => import('./pages/ConsultancySignup'))
+const WebsiteBuilder = lazy(() => import('./pages/WebsiteBuilder'))
 
 function AppChrome({ isTenantHost }) {
   const { pathname } = useLocation()
@@ -57,6 +58,7 @@ export default function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/reset-password/:uidb64/:token" element={<ResetPassword />} />
               <Route path="/dashboard" element={<PrivateRoute allowedRoles={['admin', 'staff']}><Dashboard /></PrivateRoute>} />
+              <Route path="/website-builder" element={<PrivateRoute allowedRoles={['admin']}><WebsiteBuilder /></PrivateRoute>} />
               <Route path="/tenant-settings" element={<PrivateRoute allowedRoles={['admin']}><TenantSettings /></PrivateRoute>} />
               <Route path="/staff" element={<PrivateRoute allowedRoles={['admin']}><StaffManagement /></PrivateRoute>} />
               <Route path="/student-portal" element={<PrivateRoute allowedRoles={['student']}><StudentPortal /></PrivateRoute>} />
@@ -71,6 +73,7 @@ export default function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/reset-password/:uidb64/:token" element={<ResetPassword />} />
               <Route path="/dashboard" element={<PrivateRoute allowedRoles={['admin', 'staff']}><Dashboard /></PrivateRoute>} />
+              <Route path="/website-builder" element={<PrivateRoute allowedRoles={['admin']}><WebsiteBuilder /></PrivateRoute>} />
               <Route path="/tenant-settings" element={<PrivateRoute allowedRoles={['admin']}><TenantSettings /></PrivateRoute>} />
               <Route path="/staff" element={<PrivateRoute allowedRoles={['admin']}><StaffManagement /></PrivateRoute>} />
               <Route path="/student-portal" element={<PrivateRoute allowedRoles={['student']}><StudentPortal /></PrivateRoute>} />

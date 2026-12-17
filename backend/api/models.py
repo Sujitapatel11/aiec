@@ -1175,3 +1175,78 @@ class UrmiNexusEarlyAccessRequest(models.Model):
 
     def __str__(self):
         return f"UrmiNexus early access: {self.consultancy_name}"
+
+
+class Plan(models.Model):
+    """Commercial plan catalogue entry; all prices are monthly NPR."""
+    key = models.SlugField(max_length=40, unique=True)
+    name = models.CharField(max_length=80)
+    currency = models.CharField(max_length=3, default='NPR')
+    monthly_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    version = models.PositiveIntegerField(default=1)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['monthly_price', 'key']
+
+    def __str__(self):
+        return f'{self.name} ({self.currency} {self.monthly_price}/month)'
+
+
+class PlanEntitlement(models.Model):
+    """Feature flag or quota value attached to a plan."""
+    plan = models.ForeignKey(Plan, on_delete=models.CASCADE, related_name='entitlements')
+    key = models.SlugField(max_length=80)
+    value = models.JSONField(default=bool)
+
+    class Meta:
+        ordering = ['key']
+        constraints = [models.UniqueConstraint(fields=['plan', 'key'], name='uniq_plan_entitlement_key')]
+
+
+class Subscription(models.Model):
+    STATUS_CHOICES = [
+        ('trialing', 'Trialing'), ('active', 'Active'), ('past_due', 'Past due'),
+        ('canceled', 'Canceled'), ('expired', 'Expired'), ('grandfathered', 'Grandfathered'),
+    ]
+    consultancy = models.ForeignKey(Consultancy, on_delete=models.PROTECT, related_name='subscriptions')
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name='subscriptions')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
+    starts_at = models.DateTimeField(default=timezone.now)
+    current_period_start = models.DateTimeField(null=True, blank=True)
+    current_period_end = models.DateTimeField(null=True, blank=True)
+    grace_period_end = models.DateTimeField(null=True, blank=True)
+    canceled_at = models.DateTimeField(null=True, blank=True)
+    provider = models.CharField(max_length=40, blank=True)
+    provider_customer_id = models.CharField(max_length=160, blank=True)
+    provider_subscription_id = models.CharField(max_length=160, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        constraints = [models.UniqueConstraint(
+            fields=['consultancy'],
+            condition=models.Q(status__in=['trialing', 'active', 'past_due', 'grandfathered']),
+            name='uniq_current_consultancy_subscription',
+        )]
+        indexes = [models.Index(fields=['consultancy', 'status'], name='idx_sub_tenant_status')]
+
+
+class SubscriptionEvent(models.Model):
+    """Append-only lifecycle audit event; never store payment credentials."""
+    subscription = models.ForeignKey(Subscription, on_delete=models.PROTECT, related_name='events')
+    event_type = models.CharField(max_length=60)
+    source = models.CharField(max_length=40, default='system')
+    idempotency_key = models.CharField(max_length=160, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        constraints = [models.UniqueConstraint(
+            fields=['subscription', 'idempotency_key'],
+            condition=~models.Q(idempotency_key=''),
+            name='uniq_subscription_event_idempotency',
+        )]

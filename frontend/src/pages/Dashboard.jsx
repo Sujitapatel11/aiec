@@ -745,6 +745,15 @@ export default function Dashboard() {
 
           {isAdmin && (
             <button
+              onClick={() => navigate('/website-builder')}
+              className="text-xs font-bold bg-indigo-500 hover:bg-indigo-400 text-white px-2.5 sm:px-3 py-1.5 rounded-xl transition-all flex items-center gap-1"
+            >
+              ✦ <span className="hidden sm:inline">Website </span>Builder
+            </button>
+          )}
+
+          {isAdmin && (
+            <button
               onClick={() => navigate('/staff')}
               className="text-xs font-bold bg-white/10 hover:bg-white/20 text-white px-2.5 sm:px-3 py-1.5 rounded-xl border border-white/20 transition-all flex items-center gap-1"
             >
