@@ -196,7 +196,7 @@ export default function UrmiNexusLanding() {
               <div className="mt-5 flex items-end gap-1"><span className="text-sm font-semibold text-slate-500">NPR</span><span className="text-4xl font-extrabold tracking-tight">{plan.price}</span><span className="pb-1 text-xs text-slate-500">/ month</span></div>
               <p className="mt-2 text-xs font-semibold text-blue-700">{plan.seats}</p>
               <ul className="my-6 flex-1 space-y-3">{plan.items.map(item=><li key={item} className="flex gap-2 text-sm text-slate-600"><Check size={16} className="mt-0.5 shrink-0 text-emerald-600"/>{item}</li>)}</ul>
-              <Link to="/signup" className={`mt-auto inline-flex justify-center rounded-xl px-4 py-3 text-sm font-bold ${plan.popular?'bg-blue-600 text-white hover:bg-blue-700':'bg-slate-100 text-slate-900 hover:bg-slate-200'}`}>{plan.cta}</Link>
+              <Link to={`/signup?plan=${plan.name.toLowerCase()}`} className={`mt-auto inline-flex justify-center rounded-xl px-4 py-3 text-sm font-bold ${plan.popular?'bg-blue-600 text-white hover:bg-blue-700':'bg-slate-100 text-slate-900 hover:bg-slate-200'}`}>{plan.cta}</Link>
             </article>)}
           </div>
           <p className="mx-auto mt-7 max-w-3xl text-center text-xs leading-6 text-slate-500">Prices are monthly and shown in Nepalese rupees. Staff limits, storage quotas and fair-use rules apply. Payment-provider fees and applicable taxes are additional. Selecting a plan here does not charge you; subscription checkout will be enabled after payment integration is released.</p>
