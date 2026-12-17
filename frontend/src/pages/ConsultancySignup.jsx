@@ -9,11 +9,11 @@ export default function ConsultancySignup() {
   const [searchParams] = useSearchParams()
   const requestedPlan = (searchParams.get('plan') || 'free').toLowerCase()
   const selectedPlan = ({
-    free: { name: 'Free', price: 'NPR 0 / month', summary: 'One basic consultancy website.' },
-    starter: { name: 'Starter', price: 'NPR 500 / month', summary: 'Lead pipeline and follow-ups for up to 3 users.' },
-    growth: { name: 'Growth', price: 'NPR 750 / month', summary: 'Student records and applications for up to 10 users.' },
-    pro: { name: 'Pro', price: 'NPR 1,100 / month', summary: 'Advanced team controls and analytics for up to 25 users.' },
-  })[requestedPlan] || { name: 'Free', price: 'NPR 0 / month', summary: 'One basic consultancy website.' }
+    free: { key: 'free', name: 'Free', price: 'NPR 0 / month', summary: 'One basic consultancy website.' },
+    starter: { key: 'starter', name: 'Starter', price: 'NPR 500 / month', summary: 'Lead pipeline and follow-ups for up to 3 users.' },
+    growth: { key: 'growth', name: 'Growth', price: 'NPR 750 / month', summary: 'Student records and applications for up to 10 users.' },
+    pro: { key: 'pro', name: 'Pro', price: 'NPR 1,100 / month', summary: 'Advanced team controls and analytics for up to 25 users.' },
+  })[requestedPlan] || { key: 'free', name: 'Free', price: 'NPR 0 / month', summary: 'One basic consultancy website.' }
   const [form, setForm] = useState(initial)
   const [created, setCreated] = useState(null)
   const [busy, setBusy] = useState(false)
