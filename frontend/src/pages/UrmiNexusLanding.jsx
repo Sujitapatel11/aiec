@@ -127,7 +127,7 @@ export default function UrmiNexusLanding() {
     setSubmitting(true)
     setFormState({ status: 'idle', message: '' })
     try {
-      const apiBase = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api').replace(/\/$/, '')
+      const apiBase = (import.meta.env.VITE_API_URL || 'https://aiec-1.onrender.com/api').replace(/\/$/, '')
       const response = await fetch(`${apiBase}/public/urminexus/early-access/`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'omit',
         body: JSON.stringify(form),
