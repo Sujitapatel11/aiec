@@ -11,7 +11,8 @@ from rest_framework.decorators import api_view, permission_classes, throttle_cla
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Consultancy, ConsultancyDomain, ConsultancyMembership, ConsultancyWebsite
+from .models import (Consultancy, ConsultancyDomain, ConsultancyMembership, ConsultancyWebsite,
+                    Plan, Subscription, SubscriptionEvent)
 from .tenancy import get_active_membership_for_user
 
 User = get_user_model()
@@ -253,6 +254,10 @@ def request_consultancy_workspace(request):
     username = str(request.data.get('username') or '').strip()
     password = request.data.get('password') or ''
     consent = request.data.get('consent') is True
+    plan_key = str(request.data.get('plan_key') or 'free').strip().lower()
+    selected_plan = Plan.objects.filter(key=plan_key, is_active=True).first()
+    if selected_plan is None:
+        return Response({'error': 'Selected plan is not available. Please choose a listed plan.'}, status=400)
     if not all((name, owner_name, email, username, password)) or not consent:
         return Response({'error': 'All fields and consent are required.'}, status=400)
     if len(name) > 200 or len(owner_name) > 150 or len(username) > 150:
@@ -286,6 +291,22 @@ def request_consultancy_workspace(request):
             ConsultancyMembership.objects.create(
                 consultancy=tenant, user=owner, role='owner', is_active=True,
             )
+            # Free can be activated immediately. Paid plans remain pending until a
+            # verified payment-provider callback activates them.
+            subscription_status = 'active' if selected_plan.monthly_price == 0 else 'pending_payment'
+            subscription = Subscription.objects.create(
+                consultancy=tenant, plan=selected_plan, status=subscription_status,
+            )
+            SubscriptionEvent.objects.create(
+                subscription=subscription,
+                event_type='plan_selected',
+                source='signup',
+                metadata={
+                    'plan_key': selected_plan.key,
+                    'currency': selected_plan.currency,
+                    'monthly_price': str(selected_plan.monthly_price),
+                },
+            )
             ConsultancyWebsite.objects.create(
                 consultancy=tenant, is_published=False,
                 content={
@@ -310,4 +331,12 @@ def request_consultancy_workspace(request):
         'login_url': '/login',
         'website_draft_created': True,
         'email_verification_required': False,
+        'selected_plan': {
+            'key': selected_plan.key,
+            'name': selected_plan.name,
+            'currency': selected_plan.currency,
+            'monthly_price': str(selected_plan.monthly_price),
+        },
+        'subscription_status': subscription.status,
+        'payment_required': subscription.status == 'pending_payment',
     }, status=201)
