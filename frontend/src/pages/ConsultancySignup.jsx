@@ -27,9 +27,9 @@ export default function ConsultancySignup() {
     setBusy(true)
     setFeedback({ type: '', message: '' })
     try {
-      const response = await requestConsultancyWorkspace(form)
+      const response = await requestConsultancyWorkspace({ ...form, plan_key: selectedPlan.key })
       setCreated(response.data.consultancy || null)
-      setFeedback({ type: 'success', message: response.data.message || 'Your workspace is ready. Sign in to start building your website.' })
+      setFeedback({ type: 'success', message: response.data.message || (response.data.payment_required ? 'Workspace created. Payment is required before your paid plan becomes active.' : 'Your workspace is ready. Sign in to start building your website.') })
       setForm(initial)
     } catch (error) {
       const status = error.response?.status
