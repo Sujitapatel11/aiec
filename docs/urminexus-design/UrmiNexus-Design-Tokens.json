@@ -1,0 +1,76 @@
+{
+  "version": "1.0",
+  "status": "proposed-design-tokens-not-an-implementation",
+  "color": {
+    "canvas": "#F6F5F0",
+    "surface": "#FFFFFF",
+    "surface-subtle": "#EEF2EF",
+    "surface-inverse": "#16343C",
+    "text-primary": "#193039",
+    "text-secondary": "#53666C",
+    "text-inverse": "#F7FBFA",
+    "text-disabled": "#7A888D",
+    "border": "#CBD7D4",
+    "border-subtle": "#E2E9E5",
+    "brand": "#0B6B67",
+    "brand-hover": "#075450",
+    "brand-soft": "#E1F1EE",
+    "brand-strong": "#10424A",
+    "accent": "#D6A56F",
+    "focus": "#AD4A0B",
+    "info-text": "#245B92",
+    "info-soft": "#EAF2FB",
+    "success-text": "#17634F",
+    "success-soft": "#E4F3EC",
+    "warning-text": "#785213",
+    "warning-soft": "#FCF1D8",
+    "danger-text": "#9A3133",
+    "danger-soft": "#FBECEC",
+    "danger-solid": "#A03536",
+    "on-danger": "#FFFFFF"
+  },
+  "font": {
+    "display": "\"Manrope\", \"Segoe UI\", Arial, sans-serif",
+    "body": "\"Inter\", \"Segoe UI\", Arial, sans-serif",
+    "mono": "ui-monospace, SFMono-Regular, Consolas, monospace"
+  },
+  "space": {
+    "1": "4px",
+    "2": "8px",
+    "3": "12px",
+    "4": "16px",
+    "6": "24px",
+    "8": "32px",
+    "12": "48px",
+    "16": "64px",
+    "24": "96px"
+  },
+  "breakpoints": {
+    "sm": "360px",
+    "md": "768px",
+    "lg": "1024px",
+    "xl": "1440px"
+  },
+  "radius": {
+    "sm": "4px",
+    "md": "8px",
+    "lg": "12px",
+    "xl": "16px",
+    "2xl": "24px"
+  },
+  "motion": {
+    "feedback": "120ms",
+    "popover": "180ms",
+    "drawer": "240ms"
+  },
+  "target": {
+    "minimumCssPx": 44,
+    "spacingCssPx": 8
+  },
+  "responsive": {
+    "referenceViewportWidths": [360, 768, 1440],
+    "mobileGutter": "16px",
+    "tabletGutter": "24px",
+    "desktopGutter": "32px"
+  }
+}

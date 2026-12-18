@@ -29,3 +29,18 @@ Thumbs.db
 scratch/
 mixkit_toronto.mp4
 
+# Platform (UrmiNexus) local artifacts — keep runtime state, caches and
+# disposable browser/validation profiles out of source control.
+.platform-venv/
+.venv/
+.vite/
+*.sqlite3
+platform-backend/local.sqlite3
+.validation-chrome/
+.browser-check/
+.validation-*.png
+.validation-dom.txt
+.qa-*.png
+.qa-dom.txt
+qa/
+
