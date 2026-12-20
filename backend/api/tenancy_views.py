@@ -147,8 +147,8 @@ def manage_consultancy_website(request):
         unknown = set(request.data.keys()) - allowed
         if unknown:
             return Response({'error': 'Unsupported fields.', 'fields': sorted(unknown)}, status=400)
-        if request.data.get('is_published') and not membership.consultancy.domains.filter(is_verified=True, is_primary=True).exists():
-            return Response({'error': 'Set a verified primary custom domain before publishing.'}, status=409)
+        # Every active consultancy receives a public UrmiNexus path URL at /site/<slug>/.
+        # Custom domains remain optional; they are an upgrade, not a publish prerequisite.
         for key, value in request.data.items():
             setattr(website, key, value)
         try:
@@ -161,6 +161,7 @@ def manage_consultancy_website(request):
         'primary_color': website.primary_color, 'accent_color': website.accent_color,
         'contact_email': website.contact_email, 'contact_phone': website.contact_phone,
         'city': website.city, 'content': website.content, 'is_published': website.is_published,
+        'public_url': '/site/' + membership.consultancy.slug + '/',
         'consultancy': {'name': membership.consultancy.name, 'slug': membership.consultancy.slug},
     })
 
@@ -188,10 +189,28 @@ def preview_consultancy_website(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def public_consultancy_website(request):
-    """Only resolve from the actual Host header; query parameters cannot select tenants."""
-    # The SPA is commonly hosted on a tenant domain while the API is hosted
-    # centrally. In that case resolve from the browser's Origin, not the API
-    # server's Host. For same-origin deployments, fall back to Host.
+    """Serve a published tenant by its public UrmiNexus slug URL or verified custom domain."""
+    slug = str(request.query_params.get('slug') or '').strip().lower()
+    if slug:
+        # The slug is a public locator only. It never grants access to CRM or draft data.
+        try:
+            consultancy = Consultancy.objects.select_related('website').get(
+                slug=slug, is_active=True, website__is_published=True
+            )
+        except Consultancy.DoesNotExist:
+            return Response({'error': 'No published consultancy website was found.'}, status=404)
+        website = consultancy.website
+        return Response({
+            'consultancy': {'name': consultancy.name, 'slug': consultancy.slug},
+            'website': {
+                'tagline': website.tagline, 'logo_url': website.logo_url,
+                'primary_color': website.primary_color, 'accent_color': website.accent_color,
+                'contact_email': website.contact_email, 'contact_phone': website.contact_phone,
+                'city': website.city, 'content': website.content,
+            },
+        })
+
+    # Custom-domain requests resolve only from the browser Origin (or same-origin Host).
     origin = request.headers.get('Origin', '')
     host = ''
     if origin:
