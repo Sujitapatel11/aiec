@@ -80,6 +80,7 @@ export default function App() {
               <Route path="/aiec" element={<Home />} />
               <Route path="/aiec/apply" element={<Questionnaire />} />
               <Route path="/aiec/login" element={<Login />} />
+              <Route path="/site/:slug" element={<TenantWebsite />} />
               <Route path="/apply" element={<Navigate to="/aiec/apply" replace />} />
               <Route path="/results/:id" element={<Results />} />
               <Route path="/country/:id" element={<CountryDetail />} />
