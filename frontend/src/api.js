@@ -197,3 +197,4 @@ export const verifyTenantDomain = (id) => api.post(`/tenancy/domains/${id}/verif
 export const setPrimaryTenantDomain = (id) => api.post(`/tenancy/domains/${id}/primary/`)
 export const getTenantWebsiteSettings = () => api.get('/tenancy/website/')
 export const updateTenantWebsiteSettings = (data) => api.patch('/tenancy/website/', data)
+export const getPublicConsultancyWebsite = (slug) => api.get('/public/consultancy-website/', { params: { slug } })
