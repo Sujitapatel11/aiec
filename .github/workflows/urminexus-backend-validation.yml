@@ -39,4 +39,4 @@ jobs:
       - name: Check migration drift
         run: python manage.py makemigrations --check --dry-run
       - name: Run UrmiNexus subscription and entitlement tests
-        run: python manage.py test api.test_subscription_entitlements api.test_signup_plan_selection --verbosity=2
+        run: python manage.py test api.test_subscription_entitlements api.test_signup_plan_selection test_tenant_domain_onboarding --verbosity=2
