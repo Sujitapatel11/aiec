@@ -8,7 +8,7 @@ function TenantWebsite({ slug: routeSlug }) {
     let active = true
     const request = routeSlug
       ? getPublicConsultancyWebsite(routeSlug)
-      : fetch(`${(import.meta.env.VITE_API_URL || 'https://aiec-1.onrender.com/api').replace(/\\/$/, '')}/public/consultancy-website/`, { headers: { Accept: 'application/json' }, credentials: 'omit' }).then(async response => {
+      : fetch(`${(import.meta.env.VITE_API_URL || 'https://aiec-1.onrender.com/api').replace(/\/$/, '')}/public/consultancy-website/`, { headers: { Accept: 'application/json' }, credentials: 'omit' }).then(async response => {
           if (!response.ok) throw new Error('No tenant website')
           return { data: await response.json() }
         })
