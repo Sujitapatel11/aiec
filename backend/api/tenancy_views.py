@@ -314,22 +314,6 @@ def request_consultancy_workspace(request):
             ConsultancyMembership.objects.create(
                 consultancy=tenant, user=owner, role='owner', is_active=True,
             )
-            subscription_status = 'active' if selected_plan.monthly_price == 0 else 'pending_payment'
-            subscription = Subscription.objects.create(consultancy=tenant, plan=selected_plan, status=subscription_status)
-            SubscriptionEvent.objects.create(subscription=subscription, event_type='plan_selected', source='signup',
-                metadata={'plan_key': selected_plan.key, 'currency': selected_plan.currency,
-                          'monthly_price': str(selected_plan.monthly_price)})
-            ConsultancyWebsite.objects.create(consultancy=tenant, is_published=False, content={
-                'template': 'education-consultancy',
-                'hero_title': f'Your future starts with {name}',
-                'hero_description': 'Personal guidance for your international education journey.',
-                'highlight_title': 'Plan your next step with confidence',
-                'highlight_description': 'Talk to our team about courses, universities and applications.',
-                'sections': [
-                    {'id': 'services', 'title': 'Our Services', 'body': 'University selection, application guidance and student support.'},
-                    {'id': 'about', 'title': 'About Us', 'body': f'{name} is here to guide you through your education journey.'},
-                ],
-            })
             # Free can be activated immediately. Paid plans remain pending until a
             # verified payment-provider callback activates them.
             subscription_status = 'active' if selected_plan.monthly_price == 0 else 'pending_payment'
