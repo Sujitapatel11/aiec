@@ -136,6 +136,25 @@ class ConsultancyOnboardingApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['consultancy']['slug'], self.tenant.slug)
 
+    def test_public_slug_serves_only_published_tenant_website(self):
+        website = ConsultancyWebsite.objects.create(
+            consultancy=self.tenant, tagline='Tenant A', is_published=True
+        )
+        response = self.client.get('/api/public/consultancy-website/?slug=tenant-a')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['consultancy']['slug'], self.tenant.slug)
+        self.assertEqual(response.data['website']['tagline'], website.tagline)
+
+    def test_public_slug_does_not_expose_unpublished_or_other_tenant_website(self):
+        ConsultancyWebsite.objects.create(consultancy=self.tenant, is_published=False)
+        unpublished = self.client.get('/api/public/consultancy-website/?slug=tenant-a')
+        self.assertEqual(unpublished.status_code, 404)
+        other = Consultancy.objects.create(name='Tenant B', slug='tenant-b')
+        ConsultancyWebsite.objects.create(consultancy=other, is_published=True)
+        response = self.client.get('/api/public/consultancy-website/?slug=tenant-b')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['consultancy']['slug'], 'tenant-b')
+
     def test_public_host_cannot_select_another_tenant_by_query_parameter(self):
         ConsultancyWebsite.objects.create(consultancy=self.tenant, is_published=True)
         response = self.client.get(
