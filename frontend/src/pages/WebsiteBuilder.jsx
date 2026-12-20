@@ -109,6 +109,7 @@ export default function WebsiteBuilder() {
   const selectedTemplate = useMemo(() => TEMPLATES.find(item => item.id === website.content.template) || TEMPLATES[0], [website.content.template])
   const primaryDomain = domains.find(domain => domain.is_verified && domain.is_primary)
   const verifiedDomain = domains.find(domain => domain.is_verified)
+  const publicUrl = website.consultancy?.slug ? window.location.origin + '/site/' + website.consultancy.slug + '/' : ''
   const setContent = (key, value) => setWebsite(current => ({ ...current, content: { ...current.content, [key]: value } }))
   const chooseTemplate = template => {
     setWebsite(current => ({ ...current, primary_color: template.primary, accent_color: template.accent, content: { ...current.content, template: template.id, hero_title: template.hero, highlight_title: template.highlight } }))
@@ -124,10 +125,6 @@ export default function WebsiteBuilder() {
   const save = async (publish = false) => {
     setSaving(true); setError(''); setNotice('')
     try {
-      if (publish && !primaryDomain) {
-        setError('Publishing requires a verified primary custom domain. Add, verify and set one as primary in Domain settings first. Your draft can still be saved and previewed now.')
-        return
-      }
       const payload = { ...website, is_published: publish ? true : Boolean(website.is_published) }
       const response = await updateTenantWebsiteSettings(payload)
       setWebsite(current => ({ ...current, ...response.data }))
@@ -217,8 +214,8 @@ export default function WebsiteBuilder() {
             <div className="flex items-start gap-3">
               {verifiedDomain ? <CheckCircle2 size={19} className="mt-0.5 text-emerald-600"/> : <AlertCircle size={19} className="mt-0.5 text-amber-600"/>}
               <div><h3 className="text-sm font-extrabold">Publishing status</h3>
-                <p className="mt-1 text-xs leading-5 text-slate-600">{primaryDomain ? `Primary domain: ${primaryDomain.domain}` : verifiedDomain ? `Verified domain found: ${verifiedDomain.domain}. Set it as primary in Domain settings before launch.` : 'You can build, edit, save and preview without a domain. To publish, add and verify your own domain.'}</p>
-                {!primaryDomain && <Link to="/tenant-settings" className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-indigo-700">Configure domain <ExternalLink size={12}/></Link>}
+                <p className="mt-1 text-xs leading-5 text-slate-600">{publicUrl ? `Free public URL: ${publicUrl}` : 'Your public website URL will appear after workspace details load.'} {primaryDomain ? `Custom domain: ${primaryDomain.domain}` : 'A custom domain is optional.'}</p>
+                <Link to="/tenant-settings" className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-indigo-700">Manage custom domain (optional) <ExternalLink size={12}/></Link>}
               </div>
             </div>
           </div>
