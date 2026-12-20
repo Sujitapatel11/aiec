@@ -3,7 +3,7 @@ name: UrmiNexus backend validation
 on:
   pull_request:
     branches:
-      - feature/urminexus-marketing-landing
+      - main
   push:
     branches:
       - feat/urminexus-plans-website-builder-foundation
