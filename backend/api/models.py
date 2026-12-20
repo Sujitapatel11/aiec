@@ -84,6 +84,15 @@ class ConsultancyMembership(models.Model):
         ]
 
 
+def get_default_consultancy():
+    """Return the bootstrap AIEC tenant used for legacy and public intake data."""
+    name = getattr(settings, 'CONSULTANCY_NAME', 'Aaradhya International Education Consultancy')
+    consultancy, _ = Consultancy.objects.get_or_create(
+        slug='aiec',
+        defaults={'name': name},
+    )
+    return consultancy.pk
+
 
 class ConsultancyDomain(models.Model):
     """A hostname explicitly assigned to one active consultancy tenant."""
@@ -883,11 +892,7 @@ class StudentDocument(models.Model):
     document_type = models.CharField(max_length=100, choices=DOCUMENT_TYPES, default='Other')
     file_url = models.URLField(max_length=500, blank=True, default='')
     public_id = models.CharField(max_length=200, blank=True, default='')
-    storage_type = models.CharField(
-        max_length=20,
-        choices=[('legacy_public', 'Legacy public'), ('authenticated', 'Authenticated')],
-        default='legacy_public',
-    )
+    storage_type = models.CharField(max_length=20, choices=[('legacy_public', 'Legacy public'), ('authenticated', 'Authenticated')], default='legacy_public')
     file_name = models.CharField(max_length=255, blank=True, default='')
     uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='uploaded_documents')
     uploaded_at = models.DateTimeField(auto_now_add=True)
@@ -1025,7 +1030,6 @@ class Appointment(models.Model):
 
     class Meta:
         ordering = ['appointment_date', '-created_at']
-
 
 class SecurityAuditEvent(models.Model):
     """Tenant-scoped audit record for sensitive application actions."""
