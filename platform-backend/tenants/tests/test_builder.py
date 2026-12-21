@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 
 from accounts.tests.test_platform import PlatformFixture
 from sites.models import Site
-from sites.templates import AIEC_TEMPLATE, seed_content
+from sites.templates import AIEC_TEMPLATE, seed_content, template_for
 from tenants.models import Tenant
 
 
@@ -61,13 +61,34 @@ class TemplateSeedingTests(BuilderFixture):
         self.assertNotIn('aaradhyainternationaleducation', json.dumps(content))
         self.assertNotIn('9802020575', json.dumps(content))
 
+    def test_template_switch_keeps_existing_content_and_updates_only_the_template_theme(self):
+        draft = self.draft(self.tenant_a)
+        draft['brand']['name'] = 'Alpha Existing Brand'
+        draft['hero']['title'] = 'Keep this custom headline'
+        draft['about']['body'] = 'Keep this consultancy introduction.'
+        draft['template_key'] = 'minimal-slate'
+        draft['template_version'] = 1
+        draft['theme'] = copy.deepcopy(template_for('minimal-slate')['defaults']['theme'])
+        response = self.save(self.tenant_a, draft)
+        self.assertEqual(response.status_code, 200, response.data)
+        site = self.site(self.tenant_a)
+        self.assertEqual((site.template_key, site.template_version), ('minimal-slate', 1))
+        self.assertEqual(site.content['brand']['name'], 'Alpha Existing Brand')
+        self.assertEqual(site.content['hero']['title'], 'Keep this custom headline')
+        self.assertEqual(site.content['about']['body'], 'Keep this consultancy introduction.')
+        self.assertEqual(site.content['theme'], template_for('minimal-slate')['defaults']['theme'])
+        self.assertEqual(self.site(self.tenant_b).template_key, 'aiec-classic')
+
     def test_template_catalogue_is_platform_owned_and_contains_no_tenant_data(self):
         response = self.client.get('/api/templates')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['default'], 'aiec-classic')
+        self.assertEqual([row['key'] for row in response.data['templates']], ['aiec-classic', 'minimal-slate'])
         template = response.data['templates'][0]
         self.assertEqual((template['key'], template['version']), ('aiec-classic', 1))
         self.assertEqual(template['editable_sections'], template['section_order'])
+        self.assertNotEqual(response.data['templates'][0]['defaults']['theme'],
+                            response.data['templates'][1]['defaults']['theme'])
         self.assertNotIn('alpha-consultancy', json.dumps(response.data))
         self.assertNotIn('Synthetic Consultancy', json.dumps(response.data))
 
