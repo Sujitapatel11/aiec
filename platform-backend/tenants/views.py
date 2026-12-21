@@ -16,7 +16,7 @@ from rest_framework.views import APIView
 
 from accounts.views import error, workspace_summary
 from sites.models import Site
-from sites.templates import (DEFAULT_TEMPLATE_KEY, template_for, public_template, validate_content, normalise)
+from sites.templates import (DEFAULT_TEMPLATE_KEY, template_for, public_templates, validate_content, normalise)
 from .models import Tenant
 from .services import owned_workspace, valid_slug
 
@@ -76,6 +76,7 @@ def site_summary(site):
         'version': site.version,
         'publication_version': site.publication_version,
         'published_at': site.published_at.isoformat() if site.published_at else None,
+        'publication_enabled': bool(settings.SITE_PUBLIC_ENABLED),
         'template': {'key': site.template_key, 'version': site.template_version},
         'brand': {'name': content['brand']['name']},
         'home': {'headline': content['hero']['title'], 'summary': content['hero']['subtitle']},
@@ -94,7 +95,7 @@ def site_summary(site):
 class TemplateCatalogueView(APIView):
     """Authenticated catalogue of platform-owned, neutral template definitions."""
     def get(self, request):
-        return Response({'default': DEFAULT_TEMPLATE_KEY, 'templates': [public_template()]})
+        return Response({'default': DEFAULT_TEMPLATE_KEY, 'templates': public_templates()})
 
 
 class WorkspaceOverviewView(APIView):
@@ -143,14 +144,14 @@ class SiteDraftView(APIView):
         if not isinstance(content, dict):
             return error('invalid_site', 'A draft content document is required.', 400)
         content = dict(content)
+        requested_template_key = content.get('template_key', workspace.site.template_key)
+        requested_template_version = content.get('template_version', workspace.site.template_version)
+        if not isinstance(requested_template_key, str) or type(requested_template_version) is not int:
+            return error('invalid_site', 'Choose an available website template.', 400)
         try:
-            template = template_for(workspace.site.template_key, workspace.site.template_version)
+            template = template_for(requested_template_key, requested_template_version)
         except (KeyError, LookupError):
-            return error('invalid_site', 'This draft references an unavailable template.', 400)
-        if 'template_key' in content and content['template_key'] != template['key']:
-            return error('invalid_site', 'This workspace uses a different template.', 400)
-        if 'template_version' in content and (type(content['template_version']) is not int or content['template_version'] != template['version']):
-            return error('invalid_site', 'Selecting a new template version requires an explicit preview and upgrade.', 400)
+            return error('invalid_site', 'Choose an available website template version.', 400)
         content.pop('template_key', None)
         content.pop('template_version', None)
         problems = validate_content(content)
@@ -158,7 +159,7 @@ class SiteDraftView(APIView):
             response = error('invalid_site', problems[0], 400)
             response.data['error']['fields'] = problems[:20]
             return response
-        content = normalise(content)
+        content = normalise(content, template_key=template['key'], version=template['version'])
         content['template_key'] = template['key']
         content['template_version'] = template['version']
         if len(json.dumps(content, ensure_ascii=False).encode('utf-8')) > settings.SITE_DRAFT_MAX_BYTES:
@@ -168,8 +169,10 @@ class SiteDraftView(APIView):
             if site.version != body['version']:
                 return error('draft_conflict', 'This draft changed in another session. Reload to see the saved version.', 409)
             site.content = content
+            site.template_key = template['key']
+            site.template_version = template['version']
             site.version += 1
-            site.save(update_fields=['content', 'version'])
+            site.save(update_fields=['content', 'template_key', 'template_version', 'version'])
         return Response(site_summary(site))
 
 
