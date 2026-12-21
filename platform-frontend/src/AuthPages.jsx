@@ -34,10 +34,10 @@ export function Landing() {
     <div className="actions"><Link className="button primary" to="/sign-up">Create an account</Link><Link className="button" to="/sign-in">Sign in</Link></div>
     <div className="info-grid">
       <section className="card"><h2>Start with your identity</h2><p>Create your account and verify its email address. Your workspace is not public, and creating one does not publish a website.</p></section>
-      <section className="card"><h2>Set up in stages</h2><p>Confirm your workspace and save a simple starter draft. You can return to incomplete setup and open your private operations home.</p></section>
-      <section className="card"><h2>See what is available</h2><p>Template selection, brand uploads, a private website preview, publishing and CRM operations are not available in this local build. Unavailable actions are marked clearly.</p></section>
+      <section className="card"><h2>Make the template your own</h2><p>Edit your brand, colours and page sections in a private saved draft. Review the saved preview before publishing.</p></section>
+      <section className="card"><h2>Publish deliberately</h2><p>When hosting is enabled, publish a separate website snapshot. Later draft changes stay private until you publish again. CRM, custom domains and file uploads are not connected.</p></section>
     </div>
-    <p className="small">Local implementation preview. Email sending and website publication are not connected.</p>
+    <p className="small">Implementation preview, not a production launch. Email sending is not connected; public hosting must be explicitly enabled by the operator.</p>
   </Shell>
 }
 

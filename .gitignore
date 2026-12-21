@@ -34,6 +34,7 @@ mixkit_toronto.mp4
 .platform-venv/
 .venv/
 .vite/
+*.timestamp-*.mjs
 *.sqlite3
 platform-backend/local.sqlite3
 .validation-chrome/

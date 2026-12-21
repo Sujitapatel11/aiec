@@ -29,7 +29,7 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
     // Preserve a structured unavailable response for recovery. Other 503 responses
     // remain errors, and no unavailable action is presented as successful.
     const error = new ApiError(response.status, data?.error?.code || 'unavailable', data?.error?.message || 'We could not complete that request. Try again.')
-    if (path === 'auth/recovery' && response.status === 503 && data?.delivery === 'unavailable') error.data = data
+    error.data = data
     throw error
   }
   return data
