@@ -151,7 +151,27 @@ AIEC_TEMPLATE = {
 EDITABLE_SECTIONS = list(AIEC_TEMPLATE['section_order'])
 
 # Single source of approved templates. Keyed by template key.
-TEMPLATES = {AIEC_TEMPLATE['key']: AIEC_TEMPLATE}
+# A second visual option shares the same editable page model, so switching themes
+# never destroys a tenant's existing text, contact details, or section order.
+MINIMAL_TEMPLATE = copy.deepcopy(AIEC_TEMPLATE)
+MINIMAL_TEMPLATE.update({
+    'key': 'minimal-slate',
+    'name': 'Minimal Slate',
+    'description': 'A lighter, minimal layout with a slate and teal colour palette.',
+})
+MINIMAL_TEMPLATE['defaults']['theme'] = {
+    'primary': '#164E63',
+    'accent': '#0F766E',
+    'ink': '#0F172A',
+    'muted': '#64748B',
+    'surface': '#FFFFFF',
+    'surface_soft': '#F1F5F9',
+}
+
+TEMPLATES = {
+    AIEC_TEMPLATE['key']: AIEC_TEMPLATE,
+    MINIMAL_TEMPLATE['key']: MINIMAL_TEMPLATE,
+}
 DEFAULT_TEMPLATE_KEY = AIEC_TEMPLATE['key']
 
 
@@ -174,17 +194,22 @@ def seed_content(template_key=None, display_name='', version=None):
     return content
 
 
-def public_template():
-    """The catalogue view the builder exposes (no secrets, no AIEC data)."""
+def public_template(template_key=None):
+    """The catalogue view the builder exposes (no secrets, no tenant data)."""
+    template = template_for(template_key)
     return {
-        'key': AIEC_TEMPLATE['key'],
-        'version': AIEC_TEMPLATE['version'],
-        'name': AIEC_TEMPLATE['name'],
-        'description': AIEC_TEMPLATE['description'],
-        'defaults': copy.deepcopy(AIEC_TEMPLATE['defaults']),
-        'section_order': list(AIEC_TEMPLATE['section_order']),
+        'key': template['key'],
+        'version': template['version'],
+        'name': template['name'],
+        'description': template['description'],
+        'defaults': copy.deepcopy(template['defaults']),
+        'section_order': list(template['section_order']),
         'editable_sections': list(EDITABLE_SECTIONS),
     }
+
+
+def public_templates():
+    return [public_template(key) for key in TEMPLATES]
 
 
 # ---------------------------------------------------------------------------
@@ -342,9 +367,11 @@ def _hex(value):
     return isinstance(value, str) and bool(re.fullmatch(r'#[0-9a-fA-F]{6}', value))
 
 
-def normalise(content):
-    """Normalise a validated full draft; never retain unknown fields or mutable template state."""
-    template = template_for(content.get('template_key') or DEFAULT_TEMPLATE_KEY)
+def normalise(content, template_key=None, version=None):
+    """Normalise a validated draft against the exact selected template version."""
+    selected_key = template_key or content.get('template_key') or DEFAULT_TEMPLATE_KEY
+    selected_version = version if version is not None else content.get('template_version')
+    template = template_for(selected_key, selected_version)
     base = copy.deepcopy(template['defaults'])
     source = copy.deepcopy(content)
 
