@@ -120,6 +120,7 @@ export function Workspace({ setup = false, draft = false }) {
   const workspaceData = account.workspaces.find((item) => item.id === workspace)
   const [saved, setSaved] = useState(null)
   const [form, setForm] = useState(null)
+  const [templates, setTemplates] = useState([])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [publishing, setPublishing] = useState(false)
@@ -149,6 +150,9 @@ export function Workspace({ setup = false, draft = false }) {
       if (!active) return
       setSaved(data); setForm(copy(data.content)); setError(''); setConflict(false); setFieldErrors([])
     }).catch((failure) => { if (active) setError(failure.message) })
+    api('templates').then((data) => {
+      if (active) setTemplates(Array.isArray(data.templates) ? data.templates : [])
+    }).catch(() => { if (active) setTemplates([]) })
     return () => { active = false }
   }, [workspaceData, workspace])
   async function save(event) {
@@ -187,7 +191,7 @@ export function Workspace({ setup = false, draft = false }) {
     {overview && <div className="workspace-grid"><div className="stack">
       {dirty && <Notice tone="warning">You have unsaved changes. <Link to={`/app/${workspace}/draft`}>Continue editing</Link></Notice>}
       <section className="card stack"><p className="eyebrow">Website</p><h2>{saved.brand.name}</h2><p>Choose and edit the template, then preview and publish it. Drafts and the live website are saved separately.</p><div className="actions"><Link className="button primary" to={`/app/${workspace}/draft`}>Open website builder</Link>{website && <a className="button" href={`/sites/${workspaceData.slug}/`} target="_blank" rel="noopener noreferrer">View published website</a>}{saved.preview.available && <Link className="button" to={`/app/${workspace}/draft?preview=1`}>Open private preview</Link>}</div></section>
-      <section className="card"><h2>How publishing works</h2><ul><li>Your saved draft is private until you explicitly publish it.</li><li>Published visitors see the last published version. Saving a newer draft does not update the website until you publish again.</li><li>Unpublishing takes the website offline but keeps your draft.</li></ul><p className="small">Custom domains, uploaded media and lead collection are not connected. Image and logo fields accept HTTPS links. The first template is AIEC Classic; AIEC is not granted special access to your workspace.</p></section>
+      <section className="card"><h2>How publishing works</h2><ul><li>Your saved draft is private until you explicitly publish it.</li><li>Published visitors see the last published version. Saving a newer draft does not update the website until you publish again.</li><li>Unpublishing takes the website offline but keeps your draft.</li></ul><p className="small">Custom domains, uploaded media and lead collection are not connected. Image and logo fields accept HTTPS links. Your workspace receives its own copy of the selected template; it does not share editable content with AIEC or another consultancy.</p></section>
       <section className="card"><h2>Operations</h2><p>Lead, enquiry and follow-up management are not connected to this workspace. No CRM records are shown.</p></section>
     </div><aside className="card site-summary"><p className="eyebrow">{website ? 'Published website' : 'Private draft'}</p><h2>{saved.brand.name}</h2><h3>{saved.home.headline}</h3><p>{saved.home.summary}</p><p><span className="badge">{website ? 'Published' : 'Not published'}</span></p><p className="small">{saved.template.key} · Template version {saved.template.version}</p>{saved.published_at && <p className="small">Published {new Date(saved.published_at).toLocaleString()}.</p>}</aside></div>}
     {draft && <div className="builder-layout">
@@ -196,15 +200,28 @@ export function Workspace({ setup = false, draft = false }) {
         {dirty && <Notice tone="warning">Unsaved changes. Save your draft to keep them.</Notice>}
         {saveResult && <Notice tone="success">{saveResult}</Notice>}
         {error && <Notice tone="danger">{error}</Notice>}
+        {!saved.publication_enabled && <Notice tone="warning">Public website hosting is disabled on this server. You can still edit, save and preview; publishing is unavailable until hosting is enabled.</Notice>}
         {conflict && <div className="stack"><p>Another session saved a newer draft. Copy any text you need before reloading; reloading replaces this unsaved form with the latest version.</p><button type="button" className="button" onClick={reload}>Load latest saved draft</button></div>}
         {fieldErrors.length > 0 && <ul className="small" aria-label="Draft validation details">{fieldErrors.map((line, i) => <li key={i}>{line}</li>)}</ul>}
         <form className="stack" onSubmit={save}>
           <fieldset><legend><strong>Brand &amp; contact</strong></legend><div className="builder-row"><label className="small">Website name{editorText(form.brand.name, (v) => change({ ...form, brand: { ...form.brand, name: v } }), false, 'Website name')}</label><label className="small">Tagline{editorText(form.brand.tagline, (v) => change({ ...form, brand: { ...form.brand, tagline: v } }), false, 'Tagline')}</label></div><label className="small">Logo URL (HTTPS){editorText(form.brand.logo_url, (v) => change({ ...form, brand: { ...form.brand, logo_url: v } }), false, 'Logo HTTPS link')}</label><div className="builder-row"><label className="small">Contact email{editorText(form.brand.contact_email, (v) => change({ ...form, brand: { ...form.brand, contact_email: v } }), false, 'Contact email')}</label><label className="small">Contact phone{editorText(form.brand.contact_phone, (v) => change({ ...form, brand: { ...form.brand, contact_phone: v } }), false, 'Contact phone')}</label></div><label className="small">Contact address{editorText(form.brand.contact_address, (v) => change({ ...form, brand: { ...form.brand, contact_address: v } }), true, 'Contact address')}</label><label className="small">City{editorText(form.brand.city, (v) => change({ ...form, brand: { ...form.brand, city: v } }), false, 'City')}</label></fieldset>
+          <fieldset><legend><strong>Website template</strong></legend>
+            <label className="small" htmlFor="website-template">Choose a layout
+              <select id="website-template" className="builder-input" value={form.template_key || saved.template.key}
+                onChange={(e) => {
+                  const selected = templates.find((item) => item.key === e.target.value)
+                  if (selected) change({ ...form, template_key: selected.key, template_version: selected.version, theme: copy(selected.defaults.theme) })
+                }}>
+                {templates.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}
+              </select>
+            </label>
+            <p className="small">Changing the template updates its colour palette and layout style while keeping your text, contact details and section order.</p>
+          </fieldset>
           <fieldset><legend><strong>Theme colours</strong></legend><div className="builder-row">{[['primary', 'Primary'], ['accent', 'Accent'], ['ink', 'Text'], ['muted', 'Secondary text'], ['surface', 'Cards'], ['surface_soft', 'Page background']].map(([key, name]) => <label key={key} className="small">{name}<input className="builder-input" type="color" aria-label={name} value={form.theme[key]} onChange={(e) => change({ ...form, theme: { ...form.theme, [key]: e.target.value } })} /><code>{form.theme[key]}</code></label>)}</div></fieldset>
           <SectionEditor content={form} change={change} />
           <fieldset><legend><strong>Navigation &amp; footer</strong></legend><label className="small">Header button label{editorText(form.nav.cta_label, (v) => change({ ...form, nav: { ...form.nav, cta_label: v } }), false, 'Header button label')}</label><label className="small">Header button link{editorText(form.nav.cta_href, (v) => change({ ...form, nav: { ...form.nav, cta_href: v } }), false, 'Header button link')}</label><label className="small">Footer about{editorText(form.footer.about, (v) => change({ ...form, footer: { ...form.footer, about: v } }), true, 'Footer about')}</label><label className="small">Footer tagline{editorText(form.footer.tagline, (v) => change({ ...form, footer: { ...form.footer, tagline: v } }), false, 'Footer tagline')}</label><label className="small">Copyright{editorText(form.footer.copyright, (v) => change({ ...form, footer: { ...form.footer, copyright: v } }), false, 'Footer copyright')}</label></fieldset>
           <button className="button primary" disabled={saving || conflict || !dirty}>{saving ? 'Saving draft…' : 'Save draft'}</button>
-          <div className="actions"><button type="button" className="button" disabled={publishing || dirty || saving || conflict || !!fieldErrors.length} onClick={() => updatePublication('publish')}>{website ? 'Publish saved draft' : 'Publish website'}</button>{website && <button type="button" className="button" disabled={publishing} onClick={() => updatePublication('unpublish')}>Unpublish website</button>}{publication?.public_url && <a className="button primary" href={publication.public_url} target="_blank" rel="noopener noreferrer">Open published website</a>}<Link className="button" to={`/app/${workspace}/draft?preview=1`}>Open full preview</Link></div>
+          <div className="actions"><button type="button" className="button" disabled={!saved.publication_enabled || publishing || dirty || saving || conflict || !!fieldErrors.length} onClick={() => updatePublication('publish')}>{website ? 'Publish saved draft' : 'Publish website'}</button>{website && <button type="button" className="button" disabled={publishing} onClick={() => updatePublication('unpublish')}>Unpublish website</button>}{publication?.public_url && <a className="button primary" href={publication.public_url} target="_blank" rel="noopener noreferrer">Open published website</a>}<Link className="button" to={`/app/${workspace}/draft?preview=1`}>Open full preview</Link></div>
           {dirty && <p className="small">Save your draft before publishing. The current published version stays live until you publish again.</p>}
         </form></section>
       <aside className="builder-preview" aria-label="Saved draft preview"><p className="preview-bar">Private preview · Saved draft v{saved.version} · {website ? 'Live website may differ until republished.' : 'Not published.'}</p><SiteView content={saved.content} preview /></aside>
