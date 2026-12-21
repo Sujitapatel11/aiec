@@ -6,6 +6,7 @@ import uuid
 from accounts.models import AuditEvent, PlatformAccount
 from .models import Tenant, Membership, ProvisionRequest
 from sites.models import Site
+from sites.templates import DEFAULT_TEMPLATE_KEY, seed_content, template_for
 
 
 def owned_workspace(account, workspace_id):
@@ -67,10 +68,15 @@ def provision(account, workspace_id, display_name, slug, timezone_name, key):
                 raise SlugConflict('This website address is already taken.')
             tenant = Tenant.objects.create(name=display_name, slug=slug, timezone=timezone_name)
             Membership.objects.create(tenant=tenant, account=account, role='owner')
-            Site.objects.create(tenant=tenant, content={
-                'schema_version': 1, 'brand': {'name': display_name}, 'home': {},
-                'setup': {'workspace_details': True, 'template': False, 'brand': False, 'publish': False},
-            })
+            template = template_for(DEFAULT_TEMPLATE_KEY)
+            Site.objects.create(
+                tenant=tenant,
+                template_key=template['key'],
+                template_version=template['version'],
+                # A fresh, tenant-owned copy of the AIEC-style master template. The
+                # site is independent: later template changes never rewrite it.
+                content=seed_content(template['key'], display_name, template['version']),
+            )
             ProvisionRequest.objects.create(account=account, tenant=tenant, key=key, completed_at=timezone.now())
             AuditEvent.objects.create(account=account, tenant=tenant, action='workspace.provisioned')
             return tenant, True

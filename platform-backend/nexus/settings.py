@@ -27,8 +27,7 @@ def origin(name, default=''):
 SECRET_KEY = os.getenv('SECRET_KEY', '').strip()
 DEBUG = flag('DEBUG')
 TESTING = 'test' in os.sys.argv or 'makemigrations' in os.sys.argv or flag('PLATFORM_TESTING')
-# Explicit loopback test selection is the only reason to lower throttles or select the
-# shared test host; an unrelated management command containing 'test' does not do so.
+# Explicit test settings or an opt-in flag is required to relax security.
 TEST_SERVER = TESTING and (DEBUG or flag('PLATFORM_TESTING'))
 if not SECRET_KEY:
     if not (DEBUG or TESTING):
@@ -132,7 +131,14 @@ AUTHENTICATION_BACKENDS = ['accounts.authentication.PlatformBackend']
 SESSION_SERIALIZER = 'django.contrib.sessions.serializers.JSONSerializer'
 TOKEN_MAX_AGE = 60 * 60
 SITE_SLUG_DOMAIN = 'sites.urminexus.example'
-SITE_PUBLIC_ENABLED = False  # No renderer, publication or DNS implementation in this phase.
+SITE_PUBLIC_ENABLED = flag('SITE_PUBLIC_ENABLED', False)
+PLATFORM_USE_HTTPS_DATABASE = flag('PLATFORM_USE_HTTPS_DATABASE', not DEBUG and not TESTING)
+if TESTING and flag('PLATFORM_USE_ENV_DATABASE', False) and DATABASE_URL.startswith(('postgres://', 'postgresql://')):
+    import dj_database_url
+    DATABASES = {'default': dj_database_url.config(default=DATABASE_URL, conn_max_age=0, ssl_require=PLATFORM_USE_HTTPS_DATABASE)}
+    # Django prefixes the database under test. Require an explicitly isolated local/test URL.
+    if not DATABASES['default']['NAME'].startswith('test_') or DATABASES['default']['HOST'] not in {'127.0.0.1', 'localhost', '::1'}:
+        raise RuntimeError('Tests must target a separate loopback test_ database')
 SITE_DRAFT_MAX_BYTES = 16_000
 SITE_DRAFT_MAX_CHANGES = 100
 TIME_ZONES = [

@@ -2,11 +2,13 @@ import { Route, Routes } from 'react-router-dom'
 import { AuthProvider, Protected } from './auth'
 import { Landing, LocalRecovery, RecoveryRequest, ResetPassword, Shell, SignIn, SignUp, Unavailable, VerifyEmail } from './AuthPages'
 import { Onboarding, Workspace, WorkspaceIndex } from './WorkspacePages'
+import { PublicSite } from './PublicSite'
 
 export default function App() {
   return <AuthProvider><Routes>
     <Route path="/" element={<Landing />} />
     <Route path="/sign-up" element={<SignUp />} />
+    <Route path="/sites/:slug" element={<PublicSite />} />
     <Route path="/sign-in" element={<SignIn />} />
     <Route path="/verify-email" element={<VerifyEmail />} />
     <Route path="/forgot-password" element={<RecoveryRequest />} />
